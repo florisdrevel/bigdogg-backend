@@ -6,6 +6,7 @@ from app.config import settings
 from app.routers.banking import schedule_reconcile
 from app.routers.subscription import require_active_paid
 from app.services.tenant_db import require_owned_id
+from app.services.invoice_paid import mark_paid_and_notify
 from datetime import date, timedelta
 import resend
 
@@ -264,6 +265,8 @@ async def update_status(invoice_id: str, request: Request):
     try:
         body = await request.json()
         status = body.get("status")
+        if status == "paid" and mark_paid_and_notify(invoice_id, user_id):
+            return {"message": "Status updated"}
         supabase.table("invoices")\
             .update({"status": status})\
             .eq("id", invoice_id)\
@@ -396,7 +399,10 @@ async def update_invoice(invoice_id: str, request: Request):
         # Finding #8: re-assigning a project must point at the caller's own project.
         if update.get("project_id"):
             require_owned_id("projects", update["project_id"], user_id)
-        supabase.table("invoices").update(update).eq("id", invoice_id).eq("user_id", user_id).execute()
+        if update.get("status") == "paid" and mark_paid_and_notify(invoice_id, user_id):
+            update.pop("status")
+        if update:
+            supabase.table("invoices").update(update).eq("id", invoice_id).eq("user_id", user_id).execute()
         return {"success": True}
     except HTTPException:
         raise

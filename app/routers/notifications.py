@@ -35,6 +35,16 @@ def get_user_id(request: Request) -> str:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 
+def user_language(user_id: str) -> str:
+    try:
+        result = supabase.table("profiles").select("language")\
+            .eq("id", user_id).limit(1).execute()
+        lang = ((result.data or [{}])[0].get("language") or "nl").lower()
+        return lang if lang in ("nl", "en") else "nl"
+    except Exception:
+        return "nl"
+
+
 def create_notification(
     user_id: str,
     notification_type: str,

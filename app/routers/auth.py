@@ -5,11 +5,13 @@ resend.api_key = settings.resend_api_key
 from pydantic import BaseModel, EmailStr
 from typing import Optional
 from app.database import supabase
+from app.routers.notifications import create_notification, user_language
 from supabase import AuthApiError, AuthRetryableError
 from app.services.rate_limit import SlidingWindowLimiter, client_ip
 from datetime import datetime, timezone
 import hashlib
 import re
+import threading
 import stripe
 import requests as http_requests
 stripe.api_key = settings.stripe_secret_key
@@ -40,15 +42,16 @@ def _device_fingerprint(user_agent: str) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:32]
 
 
-def _describe_device(user_agent: str) -> str:
+def _describe_device(user_agent: str, lang: str = "nl") -> str:
     ua = (user_agent or "").lower()
-    if "iphone" in ua:    return "een iPhone"
-    if "ipad" in ua:      return "een iPad"
-    if "android" in ua:   return "een Android-apparaat"
-    if "mac" in ua:       return "een Mac"
-    if "windows" in ua:   return "een Windows-pc"
-    if "linux" in ua:     return "een Linux-apparaat"
-    return "een onbekend apparaat"
+    en = lang == "en"
+    if "iphone" in ua:    return "an iPhone" if en else "een iPhone"
+    if "ipad" in ua:      return "an iPad" if en else "een iPad"
+    if "android" in ua:   return "an Android device" if en else "een Android-apparaat"
+    if "mac" in ua:       return "a Mac" if en else "een Mac"
+    if "windows" in ua:   return "a Windows PC" if en else "een Windows-pc"
+    if "linux" in ua:     return "a Linux device" if en else "een Linux-apparaat"
+    return "an unknown device" if en else "een onbekend apparaat"
 
 
 def _ip_location(ip: str) -> str:
@@ -164,6 +167,37 @@ def _send_new_device_email(email: str, user_agent: str, ip: str) -> None:
         print(f"[auth/devices] notify email failed: {e}")
 
 
+def _send_new_device_push(user_id: str, user_agent: str, ip: str) -> None:
+    """In-app + push notification for a first-seen device. Never raises."""
+    try:
+        is_nl = user_language(user_id) == "nl"
+        device = _describe_device(user_agent, "nl" if is_nl else "en")
+        location = _ip_location(ip)
+        where = f" ({location})" if location else ""
+        if is_nl:
+            title = "Nieuwe login op een nieuw apparaat"
+            body = f"Ingelogd vanaf {device}{where}. Was jij dit niet? Wijzig direct je wachtwoord."
+        else:
+            title = "New login on a new device"
+            body = f"Signed in from {device}{where}. Not you? Change your password right away."
+        create_notification(
+            user_id=user_id,
+            notification_type="new_device_login",
+            title=title,
+            body=body,
+            data={"device": device, "location": location},
+        )
+    except Exception as e:
+        print(f"[auth/devices] new-device push skipped: {e}")
+
+
+def _run_in_background(fn, *args) -> None:
+    try:
+        threading.Thread(target=fn, args=args, daemon=True).start()
+    except Exception as e:
+        print(f"[auth/devices] background task not started: {e}")
+
+
 def _record_login_and_maybe_notify(
     user_id: str, email: str, ip: str, user_agent: str
 ) -> None:
@@ -193,6 +227,7 @@ def _record_login_and_maybe_notify(
             }).execute()
             print(f"[auth/devices] NEW device for {email} fp={fingerprint[:8]}… → sending email")
             _send_new_device_email(email, user_agent, ip)
+            _run_in_background(_send_new_device_push, user_id, user_agent, ip)
     except Exception as e:
         # Common causes: missing migration or missing RLS policy. The
         # error string from PostgREST tells us which.

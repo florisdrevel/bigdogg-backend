@@ -52,6 +52,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from app.database import supabase
 from app.config import settings
 from app.routers.notifications import create_notification
+from app.services.invoice_paid import mark_paid_and_notify
 from app.services.bank_statement_parser import parse_statement
 from app.services.tenant_db import require_owned_id, update_owned
 
@@ -817,7 +818,7 @@ def _persist_link(user_id: str, tx_id: str, link_type: str, linked_id: Optional[
         print(f"[banking] link upsert failed (non-fatal): {e}")
 
 
-def _mark_invoice_paid(invoice_id: str, user_id: str) -> None:
+def _mark_invoice_paid(invoice_id: str, user_id: str, notify: bool = False) -> None:
     """Mark an invoice paid, scoped to its owner.
 
     IMPORTANT: `user_id` must be the authenticated caller. The owner-scoped
@@ -826,6 +827,8 @@ def _mark_invoice_paid(invoice_id: str, user_id: str) -> None:
     swallowed (this is called from auto-match where a 404 is unexpected
     but never user-visible)."""
     try:
+        if notify and mark_paid_and_notify(invoice_id, user_id):
+            return
         update_owned("invoices", invoice_id, user_id, {"status": "paid"})
     except Exception as e:
         print(f"[banking] invoice paid-mark failed (non-fatal): {e}")
@@ -1288,7 +1291,7 @@ async def set_transaction_link(tx_id: str, request: Request):
 
     _persist_link(user_id, tx_id, link_type, linked_id, auto=False)
     if link_type == "invoice":
-        _mark_invoice_paid(linked_id, user_id)
+        _mark_invoice_paid(linked_id, user_id, notify=True)
 
     return {"success": True, "link": {"type": link_type, "linked_id": linked_id, "auto": False}}
 

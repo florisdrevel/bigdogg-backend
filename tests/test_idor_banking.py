@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.routers import banking
-from app.services import tenant_db
+from app.services import invoice_paid, tenant_db
 from tests.fake_supabase import FakeSupabase
 
 
@@ -34,6 +34,8 @@ def two_user_db(monkeypatch):
     # Both the route module and the tenant_db helpers must see the same fake.
     monkeypatch.setattr(banking, "supabase", fake)
     monkeypatch.setattr(tenant_db, "supabase", fake)
+    monkeypatch.setattr(invoice_paid, "supabase", fake)
+    monkeypatch.setattr(invoice_paid, "notify_invoice_paid", lambda _iid: None)
     return fake
 
 
