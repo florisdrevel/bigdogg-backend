@@ -143,3 +143,17 @@ def test_pdfs_use_chosen_font(render, font, expected, absent):
     assert data.startswith(b"%PDF")
     assert expected in data
     assert absent not in data
+
+
+async def test_remove_logo_clears_only_own_profile(monkeypatch):
+    fake = FakeSupabase({"user_profiles": [
+        {"id": "u1", "logo_url": "http://fake/u1/logo.png"},
+        {"id": "u2", "logo_url": "http://fake/u2/logo.png"},
+    ]})
+    monkeypatch.setattr(profile_router, "supabase", fake)
+    monkeypatch.setattr(profile_router, "get_user_id", lambda _req: "u1")
+    res = await profile_router.remove_logo(SimpleNamespace())
+    assert res == {"success": True, "logo_url": None}
+    rows = {r["id"]: r for r in fake.rows("user_profiles")}
+    assert rows["u1"]["logo_url"] is None
+    assert rows["u2"]["logo_url"] == "http://fake/u2/logo.png"

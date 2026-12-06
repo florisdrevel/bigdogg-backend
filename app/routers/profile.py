@@ -153,3 +153,13 @@ async def upload_logo(request: Request, file: UploadFile = File(...)):
         return {"success": True, "logo_url": public_url}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.delete("/logo")
+async def remove_logo(request: Request):
+    user_id = get_user_id(request)
+    try:
+        supabase.table("user_profiles").update({"logo_url": None}).eq("id", user_id).execute()
+        return {"success": True, "logo_url": None}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
