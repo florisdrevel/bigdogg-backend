@@ -1,7 +1,8 @@
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 from typing import Optional
 from app.database import supabase
+from app.services.invoice_font import normalize_invoice_font, is_missing_column_error, INVOICE_FONTS
 
 router = APIRouter()
 
@@ -31,6 +32,8 @@ class ProfileUpdate(BaseModel):
     # accent (totals row, OFFERTE/FACTUUR label) on PDF invoices/quotes.
     invoice_primary_color: Optional[str] = None
     invoice_accent_color: Optional[str] = None
+    # PDF font family: one of the reportlab built-ins in INVOICE_FONTS.
+    invoice_font: Optional[str] = None
     # Per-user default for whether outgoing invoice emails should include
     # the Stripe payment link. The per-send toggle in the send dialog
     # always wins; this is just the initial check state.
@@ -38,6 +41,16 @@ class ProfileUpdate(BaseModel):
     # Optional starting number for a masked invoice series (e.g. 100001).
     # Null/0 keeps the plain sequential numbering.
     invoice_number_start: Optional[int] = None
+
+    @field_validator("invoice_font")
+    @classmethod
+    def _validate_invoice_font(cls, v):
+        if v is None:
+            return v
+        font = normalize_invoice_font(v)
+        if font is None:
+            raise ValueError(f"invoice_font must be one of: {', '.join(INVOICE_FONTS)}")
+        return font
 
 
 def get_user_id(request: Request) -> str:
@@ -79,15 +92,23 @@ async def upsert_profile(profile: ProfileUpdate, request: Request):
             .eq("id", user_id)\
             .execute()
 
-        if existing.data:
-            response = supabase.table("user_profiles")\
-                .update(update_data)\
-                .eq("id", user_id)\
+        def _write(data):
+            if existing.data:
+                return supabase.table("user_profiles")\
+                    .update(data)\
+                    .eq("id", user_id)\
+                    .execute()
+            return supabase.table("user_profiles")\
+                .insert(data)\
                 .execute()
-        else:
-            response = supabase.table("user_profiles")\
-                .insert(update_data)\
-                .execute()
+
+        try:
+            response = _write(update_data)
+        except Exception as e:
+            if "invoice_font" not in update_data or not is_missing_column_error(e, "invoice_font"):
+                raise
+            update_data.pop("invoice_font")
+            response = _write(update_data)
 
         return {"profile": response.data[0]}
     except Exception as e:

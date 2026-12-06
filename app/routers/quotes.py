@@ -3,6 +3,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from typing import Optional, List
 from app.database import supabase
+from app.services.invoice_font import invoice_fonts
 from app.config import settings
 from app.services.tokens import is_expired
 from datetime import date, timedelta, datetime, timezone
@@ -459,12 +460,15 @@ def _generate_quote_pdf(quote, lines, profile, client, sender_email=""):
     # User-customisable accent colors. Default = BigDogg teal/gold.
     primary = _safe_hex(profile.get('invoice_primary_color'), TEAL)
     accent  = _safe_hex(profile.get('invoice_accent_color'),  GOLD)
+    fonts = invoice_fonts(profile)
+    font_regular = fonts['regular']
+    font_bold = fonts['bold']
 
-    subtitle_style = ParagraphStyle('Subtitle', fontName='Helvetica', fontSize=10, textColor=TEXT_SECONDARY, spaceAfter=1*mm)
-    label_style    = ParagraphStyle('Label', fontName='Helvetica-Bold', fontSize=8, textColor=TEXT_SECONDARY, spaceAfter=1*mm, leading=12)
-    value_style    = ParagraphStyle('Value', fontName='Helvetica', fontSize=10, textColor=primary, spaceAfter=1*mm, leading=14)
-    value_bold_style = ParagraphStyle('ValueBold', fontName='Helvetica-Bold', fontSize=10, textColor=primary, spaceAfter=1*mm, leading=14)
-    number_style   = ParagraphStyle('Number', fontName='Helvetica-Bold', fontSize=20, textColor=primary, spaceAfter=2*mm)
+    subtitle_style = ParagraphStyle('Subtitle', fontName=font_regular, fontSize=10, textColor=TEXT_SECONDARY, spaceAfter=1*mm)
+    label_style    = ParagraphStyle('Label', fontName=font_bold, fontSize=8, textColor=TEXT_SECONDARY, spaceAfter=1*mm, leading=12)
+    value_style    = ParagraphStyle('Value', fontName=font_regular, fontSize=10, textColor=primary, spaceAfter=1*mm, leading=14)
+    value_bold_style = ParagraphStyle('ValueBold', fontName=font_bold, fontSize=10, textColor=primary, spaceAfter=1*mm, leading=14)
+    number_style   = ParagraphStyle('Number', fontName=font_bold, fontSize=20, textColor=primary, spaceAfter=2*mm)
 
     page_width = A4[0] - 40*mm
 
@@ -477,7 +481,7 @@ def _generate_quote_pdf(quote, lines, profile, client, sender_email=""):
         name_font_size = 18
     else:
         name_font_size = 14
-    name_style = ParagraphStyle('Name', fontName='Helvetica-Bold', fontSize=name_font_size, textColor=primary, spaceAfter=2*mm)
+    name_style = ParagraphStyle('Name', fontName=font_bold, fontSize=name_font_size, textColor=primary, spaceAfter=2*mm)
 
     logo_url = profile.get('logo_url')
     logo_img = None
@@ -508,7 +512,7 @@ def _generate_quote_pdf(quote, lines, profile, client, sender_email=""):
     # OFFERTE label – this is what makes the PDF read as a quote.
     story.append(Paragraph(
         'OFFERTE',
-        ParagraphStyle('QuoteLabel', fontName='Helvetica-Bold', fontSize=14,
+        ParagraphStyle('QuoteLabel', fontName=font_bold, fontSize=14,
                        textColor=accent, spaceAfter=2*mm, alignment=TA_CENTER),
     ))
     story.append(HRFlowable(width="100%", thickness=3, color=accent, spaceAfter=6*mm))
@@ -583,12 +587,12 @@ def _generate_quote_pdf(quote, lines, profile, client, sender_email=""):
     lines_table.setStyle(TableStyle([
         ('BACKGROUND', (0, 0), (-1, 0), primary),
         ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ('FONTNAME', (0, 0), (-1, 0), font_bold),
         ('FONTSIZE', (0, 0), (-1, 0), 8),
         ('TOPPADDING', (0, 0), (-1, 0), 8),
         ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
         ('LEFTPADDING', (0, 0), (-1, 0), 6),
-        ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+        ('FONTNAME', (0, 1), (-1, -1), font_regular),
         ('FONTSIZE', (0, 1), (-1, -1), 9),
         ('TOPPADDING', (0, 1), (-1, -1), 7),
         ('BOTTOMPADDING', (0, 1), (-1, -1), 7),
@@ -612,8 +616,8 @@ def _generate_quote_pdf(quote, lines, profile, client, sender_email=""):
     ]
     totals_table = Table(totals_data, colWidths=[page_width*0.60, page_width*0.22, page_width*0.18])
     totals_table.setStyle(TableStyle([
-        ('FONTNAME', (0, 0), (-1, 1), 'Helvetica'),
-        ('FONTNAME', (0, 2), (-1, 2), 'Helvetica-Bold'),
+        ('FONTNAME', (0, 0), (-1, 1), font_regular),
+        ('FONTNAME', (0, 2), (-1, 2), font_bold),
         ('FONTSIZE', (0, 0), (-1, -1), 10),
         ('TEXTCOLOR', (0, 0), (-1, -1), primary),
         ('ALIGN', (1, 0), (-1, -1), 'RIGHT'),
@@ -635,7 +639,7 @@ def _generate_quote_pdf(quote, lines, profile, client, sender_email=""):
         footer_text += f" Bij vragen kunt u contact opnemen via {sender_email}."
 
     story.append(Paragraph(footer_text, ParagraphStyle(
-        'Footer', fontName='Helvetica', fontSize=9, textColor=TEXT_SECONDARY, alignment=TA_CENTER,
+        'Footer', fontName=font_regular, fontSize=9, textColor=TEXT_SECONDARY, alignment=TA_CENTER,
     )))
 
     doc.build(story)
