@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Request, Query
 from fastapi.responses import Response
 from app.database import supabase
+from app.services.invoice_font import invoice_fonts
 from app.services.download_token import resolve_download_identity
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
@@ -92,6 +93,9 @@ def _generate_pdf(invoice, lines, profile, client, sender_email=''):
     # User-customisable accent colors. Default = BigDogg teal/gold.
     primary = _safe_hex(profile.get('invoice_primary_color'), TEAL)
     accent  = _safe_hex(profile.get('invoice_accent_color'),  GOLD)
+    fonts = invoice_fonts(profile)
+    font_regular = fonts['regular']
+    font_bold = fonts['bold']
 
     doc = SimpleDocTemplate(
         buffer,
@@ -104,11 +108,11 @@ def _generate_pdf(invoice, lines, profile, client, sender_email=''):
 
     story = []
 
-    subtitle_style = ParagraphStyle('Subtitle', fontName='Helvetica', fontSize=10, textColor=TEXT_SECONDARY, spaceAfter=1*mm)
-    label_style = ParagraphStyle('Label', fontName='Helvetica-Bold', fontSize=8, textColor=TEXT_SECONDARY, spaceAfter=1*mm, leading=12)
-    value_style = ParagraphStyle('Value', fontName='Helvetica', fontSize=10, textColor=primary, spaceAfter=1*mm, leading=14)
-    value_bold_style = ParagraphStyle('ValueBold', fontName='Helvetica-Bold', fontSize=10, textColor=primary, spaceAfter=1*mm, leading=14)
-    number_style = ParagraphStyle('Number', fontName='Helvetica-Bold', fontSize=20, textColor=primary, spaceAfter=2*mm)
+    subtitle_style = ParagraphStyle('Subtitle', fontName=font_regular, fontSize=10, textColor=TEXT_SECONDARY, spaceAfter=1*mm)
+    label_style = ParagraphStyle('Label', fontName=font_bold, fontSize=8, textColor=TEXT_SECONDARY, spaceAfter=1*mm, leading=12)
+    value_style = ParagraphStyle('Value', fontName=font_regular, fontSize=10, textColor=primary, spaceAfter=1*mm, leading=14)
+    value_bold_style = ParagraphStyle('ValueBold', fontName=font_bold, fontSize=10, textColor=primary, spaceAfter=1*mm, leading=14)
+    number_style = ParagraphStyle('Number', fontName=font_bold, fontSize=20, textColor=primary, spaceAfter=2*mm)
 
     page_width = A4[0] - 40*mm
 
@@ -122,7 +126,7 @@ def _generate_pdf(invoice, lines, profile, client, sender_email=''):
     else:
         name_font_size = 14
 
-    name_style = ParagraphStyle('Name', fontName='Helvetica-Bold', fontSize=name_font_size, textColor=primary, spaceAfter=2*mm)
+    name_style = ParagraphStyle('Name', fontName=font_bold, fontSize=name_font_size, textColor=primary, spaceAfter=2*mm)
 
     # Try to load logo
     logo_url = profile.get('logo_url')
@@ -234,12 +238,12 @@ def _generate_pdf(invoice, lines, profile, client, sender_email=''):
     lines_table.setStyle(TableStyle([
         ('BACKGROUND', (0, 0), (-1, 0), primary),
         ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
-        ('FONTNAME', (0, 0), (-1, 0), 'Helvetica-Bold'),
+        ('FONTNAME', (0, 0), (-1, 0), font_bold),
         ('FONTSIZE', (0, 0), (-1, 0), 8),
         ('TOPPADDING', (0, 0), (-1, 0), 8),
         ('BOTTOMPADDING', (0, 0), (-1, 0), 8),
         ('LEFTPADDING', (0, 0), (-1, 0), 6),
-        ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+        ('FONTNAME', (0, 1), (-1, -1), font_regular),
         ('FONTSIZE', (0, 1), (-1, -1), 9),
         ('TOPPADDING', (0, 1), (-1, -1), 7),
         ('BOTTOMPADDING', (0, 1), (-1, -1), 7),
@@ -264,8 +268,8 @@ def _generate_pdf(invoice, lines, profile, client, sender_email=''):
     ]
     totals_table = Table(totals_data, colWidths=[page_width*0.60, page_width*0.22, page_width*0.18])
     totals_table.setStyle(TableStyle([
-        ('FONTNAME', (0, 0), (-1, 1), 'Helvetica'),
-        ('FONTNAME', (0, 2), (-1, 2), 'Helvetica-Bold'),
+        ('FONTNAME', (0, 0), (-1, 1), font_regular),
+        ('FONTNAME', (0, 2), (-1, 2), font_bold),
         ('FONTSIZE', (0, 0), (-1, -1), 10),
         ('TEXTCOLOR', (0, 0), (-1, -1), primary),
         ('ALIGN', (1, 0), (-1, -1), 'RIGHT'),
@@ -290,7 +294,7 @@ def _generate_pdf(invoice, lines, profile, client, sender_email=''):
         footer_text += " Bij vragen kunt u contact opnemen via e-mail."
 
     story.append(Paragraph(footer_text, ParagraphStyle(
-        'Footer', fontName='Helvetica', fontSize=9, textColor=TEXT_SECONDARY, alignment=TA_CENTER,
+        'Footer', fontName=font_regular, fontSize=9, textColor=TEXT_SECONDARY, alignment=TA_CENTER,
     )))
 
     # User-defined footer note, appended below the standard payment line.
@@ -300,7 +304,7 @@ def _generate_pdf(invoice, lines, profile, client, sender_email=''):
         safe_footer = xml_escape(custom_footer).replace('\n', '<br/>')
         story.append(Spacer(1, 3*mm))
         story.append(Paragraph(safe_footer, ParagraphStyle(
-            'CustomFooter', fontName='Helvetica', fontSize=9, textColor=TEXT_SECONDARY,
+            'CustomFooter', fontName=font_regular, fontSize=9, textColor=TEXT_SECONDARY,
             alignment=TA_CENTER, leading=13,
         )))
 
