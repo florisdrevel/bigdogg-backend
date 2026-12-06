@@ -2,6 +2,7 @@ from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, HTTPException, Request
 from app.database import supabase
 from app.config import settings
+from app.services.invoice_paid import notify_invoice_paid, transition_to_paid
 import stripe
 import json
 import resend
@@ -36,10 +37,7 @@ def get_profile(user_id: str) -> dict:
 def _mark_invoice_paid(invoice_id: str):
     """Mark an invoice as paid and disable its payment link."""
     try:
-        supabase.table("invoices")\
-            .update({"status": "paid"})\
-            .eq("id", invoice_id)\
-            .execute()
+        transitioned = transition_to_paid(invoice_id, from_statuses=None)
 
         # Deactivate the payment link on Stripe so it can't be paid twice
         inv = supabase.table("invoices")\
@@ -62,6 +60,11 @@ def _mark_invoice_paid(invoice_id: str):
                     )
                 except Exception as e:
                     print(f"Could not deactivate payment link: {e}")
+
+        if not transitioned:
+            return
+
+        notify_invoice_paid(invoice_id)
 
         # Send paid notification email to the user (once)
         try:
@@ -158,15 +161,6 @@ def _mark_invoice_paid(invoice_id: str):
 </body>
 </html>""",
                     })
-                # In-app notification for the bell-icon dropdown.
-                from app.routers.notifications import create_notification
-                create_notification(
-                    user_id=uid,
-                    notification_type="invoice_paid",
-                    title="Je bent betaald! 💰",
-                    body=f"{client_name} betaalde factuur {inv_num} (€ {float(total):.2f}).",
-                    data={"invoice_id": invoice_id, "invoice_number": inv_num},
-                )
         except Exception as email_err:
             print(f"Could not send payment notification email: {email_err}")
     except Exception as e:
