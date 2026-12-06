@@ -3,6 +3,7 @@ from app.database import supabase
 from app.constants.tax_rates import estimate_income_tax_reserve, URENCRITERIUM_HOURS
 from app.routers.hours import _calc_invoice_hours
 from app.routers.trips import year_km_total
+from app.services.depreciation import annual_depreciation
 from datetime import date
 
 router = APIRouter()
@@ -140,13 +141,7 @@ async def get_annual_overview(request: Request, year: int = None):
     # ── Inputs for the conservative income-tax reserve ────────────────────────
     # Depreciation (same rule as the annual report).
     investments = supabase.table("investments").select("*").eq("user_id", user_id).execute()
-    total_depreciation = 0.0
-    for inv in (investments.data or []):
-        dep_years = inv.get("depreciation_years", 5) or 5
-        purchase_year = int((inv.get("purchase_date") or f"{year}-01-01")[:4])
-        if purchase_year <= year < purchase_year + dep_years:
-            total_depreciation += round(float(inv.get("amount", 0)) / dep_years, 2)
-    total_depreciation = round(total_depreciation, 2)
+    total_depreciation, depreciation_items = annual_depreciation(investments.data or [], year)
 
     # Hours → urencriterium (manual entries + invoice-derived, mirrors /hours).
     year_start, year_end = f"{year}-01-01", f"{year}-12-31"
@@ -176,6 +171,7 @@ async def get_annual_overview(request: Request, year: int = None):
         "total_btw_to_pay": round(total_btw, 2),
         "net_profit_indicative": total_profit,
         "total_depreciation": total_depreciation,
+        "depreciation_items": depreciation_items,
         "total_hours": total_hours,
         "urencriterium_met": urencriterium_met,
         "total_business_km": km_totals["total_business_km"],

@@ -7,6 +7,7 @@ from app.config import settings
 from app.routers.banking import schedule_reconcile
 from app.services.ai_quota import require_ai_quota, record_ai_usage
 from app.services.tenant_db import require_owned_id, delete_owned, update_owned
+from app.services.depreciation import suggest_investment
 import anthropic
 import base64
 import json
@@ -68,6 +69,44 @@ def _signed_receipt_url(receipt_value):
     except Exception as e:
         print(f"[receipts] signed URL failed for {path}: {e}")
         return None
+
+
+async def store_receipt_file(user_id: str, file_stem: str, file: UploadFile) -> str:
+    """Upload a receipt to the private `receipts` bucket and return its
+    storage path (signed URLs are minted at read time)."""
+    content = await file.read()
+    filename = file.filename or "receipt.jpg"
+    content_type = file.content_type or "image/jpeg"
+
+    # Sanitize extension
+    ext = filename.lower().split(".")[-1]
+    if len(ext) > 5 or not ext.isalpha():
+        ct_map = {
+            "image/jpeg": "jpg",
+            "image/png": "png",
+            "image/webp": "webp",
+            "image/gif": "gif",
+            "application/pdf": "pdf",
+        }
+        ext = ct_map.get(content_type, "jpg")
+
+    file_path = f"{user_id}/{file_stem}.{ext}"
+
+    # Try upload — if file exists, remove and re-upload
+    try:
+        supabase.storage.from_("receipts").upload(
+            file_path,
+            content,
+            {"content-type": content_type}
+        )
+    except Exception:
+        supabase.storage.from_("receipts").remove([file_path])
+        supabase.storage.from_("receipts").upload(
+            file_path,
+            content,
+            {"content-type": content_type}
+        )
+    return file_path
 
 
 @router.get("/")
@@ -249,7 +288,7 @@ Rules:
         raw = message.content[0].text.strip()
         parsed = _extract_json(raw)
 
-        return {
+        result = {
             "success": True,
             "description": str(parsed.get("description", ""))[:60],
             "amount_ex_btw": float(parsed.get("amount_ex_btw", 0)),
@@ -258,6 +297,10 @@ Rules:
             "expense_date": str(parsed.get("expense_date", str(date.today()))),
             "category": str(parsed.get("category", "general")),
         }
+        result["suggest_investment"] = suggest_investment(
+            result["amount_ex_btw"], result["category"], result["description"],
+        )
+        return result
 
     except json.JSONDecodeError as e:
         print(f"JSON PARSE ERROR: {e}")
@@ -280,38 +323,7 @@ async def upload_receipt(expense_id: str, request: Request, file: UploadFile = F
         raise HTTPException(status_code=404, detail="Expense not found")
 
     try:
-        content = await file.read()
-        filename = file.filename or "receipt.jpg"
-        content_type = file.content_type or "image/jpeg"
-
-        # Sanitize extension
-        ext = filename.lower().split(".")[-1]
-        if len(ext) > 5 or not ext.isalpha():
-            ct_map = {
-                "image/jpeg": "jpg",
-                "image/png": "png",
-                "image/webp": "webp",
-                "image/gif": "gif",
-                "application/pdf": "pdf",
-            }
-            ext = ct_map.get(content_type, "jpg")
-
-        file_path = f"{user_id}/{expense_id}.{ext}"
-
-        # Try upload — if file exists, remove and re-upload
-        try:
-            supabase.storage.from_("receipts").upload(
-                file_path,
-                content,
-                {"content-type": content_type}
-            )
-        except Exception:
-            supabase.storage.from_("receipts").remove([file_path])
-            supabase.storage.from_("receipts").upload(
-                file_path,
-                content,
-                {"content-type": content_type}
-            )
+        file_path = await store_receipt_file(user_id, expense_id, file)
 
         # Store the path, not the URL — the bucket is private now, and we
         # mint signed URLs at read time so each rendering call gets a
