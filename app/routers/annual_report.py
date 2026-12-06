@@ -13,6 +13,7 @@ from app.constants.tax_rates import (
     URENCRITERIUM_HOURS,
 )
 from app.routers.trips import year_km_total
+from app.services.depreciation import annual_depreciation
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
@@ -191,20 +192,7 @@ def get_year_data(user_id: str, year: int):
     # ── Depreciation ──────────────────────────────────────────────────────────
     investments = supabase.table("investments").select("*")\
         .eq("user_id", user_id).execute()
-    total_depreciation = 0.0
-    depreciation_items = []
-    for inv in (investments.data or []):
-        dep_years = inv.get("depreciation_years", 5) or 5
-        purchase_year = int((inv.get("purchase_date") or f"{year}-01-01")[:4])
-        if purchase_year <= year < purchase_year + dep_years:
-            annual_dep = round(float(inv.get("amount", 0)) / dep_years, 2)
-            total_depreciation += annual_dep
-            depreciation_items.append({
-                "description": inv.get("description", ""),
-                "amount": annual_dep,
-                "purchase_date": inv.get("purchase_date", ""),
-            })
-    total_depreciation = round(total_depreciation, 2)
+    total_depreciation, depreciation_items = annual_depreciation(investments.data or [], year)
 
     # ── Kilometerregistratie — deductible business-km allowance ───────────────
     km_totals = year_km_total(user_id, year)

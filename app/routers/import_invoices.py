@@ -5,6 +5,7 @@ from app.database import supabase
 from app.config import settings
 from app.routers.subscription import require_active_paid
 from app.services.ai_quota import require_ai_quota, record_ai_usage
+from app.services.depreciation import suggest_investment
 import anthropic
 import base64
 import json
@@ -323,7 +324,7 @@ async def import_expenses(
                 })
                 continue
 
-            supabase.table("expenses").insert({
+            inserted = supabase.table("expenses").insert({
                 "user_id": user_id,
                 "description": full_description,
                 "amount_ex_btw": amount_ex_btw,
@@ -334,10 +335,13 @@ async def import_expenses(
             }).execute()
 
             imported.append({
+                "id": (inserted.data or [{}])[0].get("id"),
                 "filename": filename,
                 "description": description,
                 "total": total,
+                "amount_ex_btw": amount_ex_btw,
                 "date": expense_date,
+                "suggest_investment": suggest_investment(amount_ex_btw, None, description),
             })
 
         except Exception as e:

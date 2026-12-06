@@ -1,11 +1,12 @@
-﻿from fastapi import APIRouter, HTTPException, Request
+﻿from fastapi import APIRouter, HTTPException, Request, UploadFile, File
 from app.database import supabase
 from app.routers.banking import schedule_reconcile
-from app.services.tenant_db import delete_owned
+from app.routers.expenses import _signed_receipt_url, store_receipt_file
+from app.services.depreciation import DEPRECIATION_THRESHOLD, DEFAULT_DEPRECIATION_YEARS
+from app.services.tenant_db import delete_owned, get_owned
 from datetime import date
 
 router = APIRouter()
-DEPRECIATION_THRESHOLD = 450.0
 
 def get_user_id(request: Request) -> str:
     auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
@@ -17,6 +18,15 @@ def get_user_id(request: Request) -> str:
         return user.user.id
     except Exception:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
+
+def _insert_investment(data: dict) -> dict:
+    try:
+        result = supabase.table("investments").insert(data).execute()
+    except Exception:
+        if "receipt_url" not in data:
+            raise
+        result = supabase.table("investments").insert({k: v for k, v in data.items() if k != "receipt_url"}).execute()
+    return result.data[0] if result.data else {}
 
 def calculate_depreciation(amount: float, purchase_date: str, years: int = 5):
     annual = round(amount / years, 2)
@@ -33,6 +43,8 @@ async def get_investments(request: Request):
         for inv in investments:
             inv["depreciation_schedule"] = calculate_depreciation(float(inv["amount"]), inv["purchase_date"], inv.get("depreciation_years", 5))
             inv["current_year_depreciation"] = next((s["amount"] for s in inv["depreciation_schedule"] if s["year"] == current_year), 0)
+            if inv.get("receipt_url"):
+                inv["receipt_url"] = _signed_receipt_url(inv["receipt_url"]) or inv["receipt_url"]
         return {"investments": investments}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -70,8 +82,7 @@ async def add_investment(request: Request):
         data = {"user_id": user_id, "description": description, "purchase_date": purchase_date, "amount": amount, "category": body.get("category", "general"), "depreciation_years": depreciation_years}
         if body.get("receipt_url"):
             data["receipt_url"] = body["receipt_url"]
-        result = supabase.table("investments").insert(data).execute()
-        inv = result.data[0] if result.data else {}
+        inv = _insert_investment(data)
         if inv:
             inv["depreciation_schedule"] = calculate_depreciation(amount, purchase_date, depreciation_years)
             inv["suggest_depreciation"] = amount > DEPRECIATION_THRESHOLD
@@ -90,6 +101,47 @@ async def delete_investment(investment_id: str, request: Request):
         # Finding #10: 404 on a foreign/missing id instead of silent 200.
         delete_owned("investments", investment_id, user_id)
         return {"success": True}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@router.post("/upload-receipt/{investment_id}")
+async def upload_investment_receipt(investment_id: str, request: Request, file: UploadFile = File(...)):
+    user_id = get_user_id(request)
+    get_owned("investments", investment_id, user_id, select="id")
+    try:
+        file_path = await store_receipt_file(user_id, f"investment-{investment_id}", file)
+        supabase.table("investments").update({"receipt_url": file_path}).eq("id", investment_id).eq("user_id", user_id).execute()
+        return {"receipt_url": _signed_receipt_url(file_path)}
+    except Exception as e:
+        print(f"UPLOAD INVESTMENT RECEIPT ERROR: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+
+@router.post("/from-expense/{expense_id}")
+async def convert_expense_to_investment(expense_id: str, request: Request):
+    user_id = get_user_id(request)
+    expense = get_owned("expenses", expense_id, user_id)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    try:
+        amount = float(expense.get("amount_ex_btw") or 0)
+        if amount <= 0:
+            raise HTTPException(status_code=400, detail="Amount must be greater than 0")
+        purchase_date = expense.get("expense_date") or date.today().isoformat()
+        depreciation_years = int((body or {}).get("depreciation_years") or DEFAULT_DEPRECIATION_YEARS)
+        data = {"user_id": user_id, "description": expense.get("description") or "Investering", "purchase_date": purchase_date, "amount": amount, "category": (body or {}).get("category") or expense.get("category") or "general", "depreciation_years": depreciation_years}
+        if expense.get("receipt_url"):
+            data["receipt_url"] = expense["receipt_url"]
+        inv = _insert_investment(data)
+        if not inv:
+            raise HTTPException(status_code=400, detail="Could not create investment")
+        delete_owned("expenses", expense_id, user_id)
+        inv["depreciation_schedule"] = calculate_depreciation(amount, purchase_date, depreciation_years)
+        schedule_reconcile(user_id)
+        return {"success": True, "investment": inv}
     except HTTPException:
         raise
     except Exception as e:
