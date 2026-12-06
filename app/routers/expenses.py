@@ -6,7 +6,7 @@ from app.database import supabase
 from app.config import settings
 from app.routers.banking import schedule_reconcile
 from app.services.ai_quota import require_ai_quota, record_ai_usage
-from app.services.tenant_db import require_owned_id, delete_owned
+from app.services.tenant_db import require_owned_id, delete_owned, update_owned
 import anthropic
 import base64
 import json
@@ -21,6 +21,10 @@ class ExpenseCreate(BaseModel):
     btw_rate: int = 21
     expense_date: Optional[str] = None
     category: str = "general"
+    project_id: Optional[str] = None
+
+
+class ExpenseProjectLink(BaseModel):
     project_id: Optional[str] = None
 
 
@@ -323,6 +327,20 @@ async def upload_receipt(expense_id: str, request: Request, file: UploadFile = F
         raise
     except Exception as e:
         print(f"UPLOAD RECEIPT ERROR: {type(e).__name__}: {e}")
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.patch("/{expense_id}/project")
+async def set_expense_project(expense_id: str, link: ExpenseProjectLink, request: Request):
+    user_id = get_user_id(request)
+    try:
+        if link.project_id:
+            require_owned_id("projects", link.project_id, user_id)
+        expense = update_owned("expenses", expense_id, user_id, {"project_id": link.project_id or None})
+        return {"success": True, "expense": expense}
+    except HTTPException:
+        raise
+    except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 

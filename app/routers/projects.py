@@ -1,5 +1,6 @@
 from fastapi import APIRouter, HTTPException, Request
 from app.database import supabase
+from app.services.tenant_db import require_owned_id
 
 router = APIRouter()
 
@@ -119,6 +120,37 @@ async def create_project(request: Request):
             "color": body.get("color", "#1B3A4B"),
         }).execute()
         return {"success": True, "project": result.data[0] if result.data else {}}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/{project_id}/entries")
+async def get_project_entries(project_id: str, request: Request):
+    user_id = get_user_id(request)
+    try:
+        require_owned_id("projects", project_id, user_id)
+        exp = supabase.table("expenses")\
+            .select("id, description, amount_ex_btw, btw_rate, btw_amount, expense_date, category")\
+            .eq("user_id", user_id)\
+            .eq("project_id", project_id)\
+            .order("expense_date", desc=True)\
+            .execute()
+        hrs = supabase.table("hours")\
+            .select("id, hours, date, description")\
+            .eq("user_id", user_id)\
+            .eq("project_id", project_id)\
+            .order("date", desc=True)\
+            .execute()
+        expenses = exp.data or []
+        hours = hrs.data or []
+        return {
+            "expenses": expenses,
+            "hours": hours,
+            "total_expenses": round(sum(float(e.get("amount_ex_btw") or 0) for e in expenses), 2),
+            "manual_hours": round(sum(float(h.get("hours") or 0) for h in hours), 2),
+        }
     except HTTPException:
         raise
     except Exception as e:
