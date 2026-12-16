@@ -83,8 +83,12 @@ def _load_groups_with_items(user_id: str) -> list:
     return groups
 
 
-def _replace_items(group_id: str, items: List[GroupItemIn]) -> None:
+def _replace_items(group_id: str, items: List[GroupItemIn], user_id: str) -> None:
     supabase.table("product_group_items").delete().eq("group_id", group_id).execute()
+    if items:
+        owned = supabase.table("products").select("id").eq("user_id", user_id).execute()
+        own_ids = {p["id"] for p in (owned.data or [])}
+        items = [it for it in items if it.product_id in own_ids]
     if items:
         rows = [{
             "group_id": group_id,
@@ -113,7 +117,7 @@ async def create_group(group: GroupCreate, request: Request):
             "name": group.name,
         }).execute()
         group_id = res.data[0]["id"]
-        _replace_items(group_id, group.items)
+        _replace_items(group_id, group.items, user_id)
         groups = _load_groups_with_items(user_id)
         created = next((g for g in groups if g["id"] == group_id), None)
         return {"group": created}
@@ -141,7 +145,7 @@ async def update_group(group_id: str, group: GroupUpdate, request: Request):
                 .execute()
 
         if group.items is not None:
-            _replace_items(group_id, group.items)
+            _replace_items(group_id, group.items, user_id)
 
         groups = _load_groups_with_items(user_id)
         updated = next((g for g in groups if g["id"] == group_id), None)

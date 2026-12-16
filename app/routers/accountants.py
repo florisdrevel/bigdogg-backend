@@ -1114,7 +1114,8 @@ async def portal_hours(token: str, request: Request, year: int | None = None):
     if project_ids:
         try:
             p = supabase.table("projects")\
-                .select("id, name").in_("id", project_ids).execute()
+                .select("id, name").eq("user_id", owner_id)\
+                .in_("id", project_ids).execute()
             for r in (p.data or []):
                 project_names[r["id"]] = r.get("name") or ""
         except Exception:

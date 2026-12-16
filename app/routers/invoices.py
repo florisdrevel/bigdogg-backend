@@ -169,8 +169,9 @@ async def create_invoice(invoice: InvoiceCreate, request: Request):
         invoice_id = invoice_response.data[0]['id']
 
         # Fetch all user products once for unit lookup
-        products_result = supabase.table("products").select("name, unit").eq("user_id", user_id).execute()
+        products_result = supabase.table("products").select("id, name, unit").eq("user_id", user_id).execute()
         product_unit_map = {p["name"].lower(): p["unit"] for p in (products_result.data or [])}
+        own_product_ids = {p["id"] for p in (products_result.data or [])}
 
         # Resolve unit per line: trust frontend's value if explicit,
         # otherwise fall back to product map by description.
@@ -185,7 +186,7 @@ async def create_invoice(invoice: InvoiceCreate, request: Request):
                 "line_total_ex_btw": round(l.quantity * l.unit_price_ex_btw, 2),
                 "unit": l.unit if l.unit not in ("fixed", None, "") else product_unit_map.get(l.description.lower(), "fixed"),
             }
-            if l.product_id:
+            if l.product_id and l.product_id in own_product_ids:
                 row["product_id"] = l.product_id
             lines_data.append(row)
         supabase.table("invoice_lines").insert(lines_data).execute()

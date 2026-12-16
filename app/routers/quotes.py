@@ -6,6 +6,7 @@ from app.database import supabase
 from app.services.invoice_font import invoice_fonts
 from app.config import settings
 from app.services.tokens import is_expired
+from app.services.tenant_db import require_owned_id
 from datetime import date, timedelta, datetime, timezone
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
@@ -148,6 +149,9 @@ async def get_quote(quote_id: str, request: Request):
 @router.post("/")
 async def create_quote(quote: QuoteCreate, request: Request):
     user_id = get_user_id(request)
+    project_id = quote.project_id or None
+    if project_id:
+        require_owned_id("projects", project_id, user_id)
     try:
         quote_number = generate_quote_number(user_id)
         quote_date = quote.quote_date or date.today().isoformat()
@@ -174,7 +178,7 @@ async def create_quote(quote: QuoteCreate, request: Request):
             "quote_number": quote_number,
             "quote_date": quote_date,
             "valid_until": valid_until,
-            "project_id": quote.project_id,
+            "project_id": project_id,
             "status": "draft",
             "subtotal_ex_btw": subtotal,
             "btw_amount": btw_amount,
@@ -186,10 +190,11 @@ async def create_quote(quote: QuoteCreate, request: Request):
 
         # Look up unit per product, mirroring invoices behavior.
         products_result = supabase.table("products")\
-            .select("name, unit").eq("user_id", user_id).execute()
+            .select("id, name, unit").eq("user_id", user_id).execute()
         product_unit_map = {
             p["name"].lower(): p["unit"] for p in (products_result.data or [])
         }
+        own_product_ids = {p["id"] for p in (products_result.data or [])}
 
         lines_data = []
         for l in quote.lines:
@@ -203,7 +208,7 @@ async def create_quote(quote: QuoteCreate, request: Request):
                 "unit": l.unit if l.unit not in ("fixed", None, "") else
                     product_unit_map.get(l.description.lower(), "fixed"),
             }
-            if l.product_id:
+            if l.product_id and l.product_id in own_product_ids:
                 row["product_id"] = l.product_id
             lines_data.append(row)
         supabase.table("quote_lines").insert(lines_data).execute()
@@ -252,7 +257,10 @@ async def update_quote(quote_id: str, body: QuoteUpdate, request: Request):
     if body.notes is not None:
         update["notes"] = body.notes
     if body.project_id is not None:
-        update["project_id"] = body.project_id
+        project_id = body.project_id or None
+        if project_id:
+            require_owned_id("projects", project_id, user_id)
+        update["project_id"] = project_id
 
     # If new lines were provided, recompute totals and replace line items.
     if body.lines is not None:
@@ -264,10 +272,11 @@ async def update_quote(quote_id: str, body: QuoteUpdate, request: Request):
         supabase.table("quote_lines").delete().eq("quote_id", quote_id).execute()
 
         products_result = supabase.table("products")\
-            .select("name, unit").eq("user_id", user_id).execute()
+            .select("id, name, unit").eq("user_id", user_id).execute()
         product_unit_map = {
             p["name"].lower(): p["unit"] for p in (products_result.data or [])
         }
+        own_product_ids = {p["id"] for p in (products_result.data or [])}
         lines_data = []
         for l in body.lines:
             row = {
@@ -280,7 +289,7 @@ async def update_quote(quote_id: str, body: QuoteUpdate, request: Request):
                 "unit": l.unit if l.unit not in ("fixed", None, "") else
                     product_unit_map.get(l.description.lower(), "fixed"),
             }
-            if l.product_id:
+            if l.product_id and l.product_id in own_product_ids:
                 row["product_id"] = l.product_id
             lines_data.append(row)
         supabase.table("quote_lines").insert(lines_data).execute()
