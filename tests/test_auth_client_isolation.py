@@ -55,4 +55,4 @@ async def test_logout_does_not_touch_shared_session(monkeypatch):
     monkeypatch.setattr(auth_router.supabase.auth, "sign_out",
                         lambda *a, **k: (_ for _ in ()).throw(AssertionError("sign_out on shared client")),
                         raising=False)
-    assert (await auth_router.logout())["message"]
+    assert (await auth_router.logout(SimpleNamespace(headers={})))["message"]

@@ -441,7 +441,17 @@ async def refresh_token(data: RefreshRequest):
 
 
 @router.post("/logout")
-async def logout():
+async def logout(request: Request):
+    # Revokes only the session behind this access token (scope=local), so
+    # the user's other devices stay signed in. The admin endpoint takes the
+    # JWT per request and never changes the shared client's session.
+    auth_header = request.headers.get("authorization") or request.headers.get("Authorization") or ""
+    token = auth_header.replace("Bearer ", "").strip()
+    if token:
+        try:
+            supabase.auth.admin.sign_out(token, "local")
+        except Exception as e:
+            print(f"[auth] logout revoke failed (non-fatal): {type(e).__name__}")
     return {"message": "Logged out successfully"}
 
 
@@ -528,6 +538,46 @@ async def change_password(data: ChangePasswordRequest, request: Request):
         raise HTTPException(status_code=400, detail=str(e))
 
 
+_DELETE_CHUNK = 100
+_STORAGE_PAGE = 1000
+
+
+def _delete_rows(user_id: str, table: str, column: str) -> None:
+    try:
+        supabase.table(table).delete().eq(column, user_id).execute()
+    except Exception as e:
+        print(f"[delete-account] {table} delete failed for {user_id}: {e}")
+
+
+def _delete_children(user_id: str, parent: str, key: str, children: list, fk: str) -> None:
+    try:
+        rows = supabase.table(parent).select(key).eq("user_id", user_id).execute().data or []
+    except Exception as e:
+        print(f"[delete-account] {parent} lookup failed for {user_id}: {e}")
+        return
+    ids = [r[key] for r in rows if r.get(key)]
+    for child in children:
+        for i in range(0, len(ids), _DELETE_CHUNK):
+            try:
+                supabase.table(child).delete().in_(fk, ids[i:i + _DELETE_CHUNK]).execute()
+            except Exception as e:
+                print(f"[delete-account] {child} delete failed for {user_id}: {e}")
+
+
+def _remove_storage_folder(bucket: str, folder: str) -> None:
+    store = supabase.storage.from_(bucket)
+    paths = []
+    offset = 0
+    while True:
+        page = store.list(folder, {"limit": _STORAGE_PAGE, "offset": offset}) or []
+        paths.extend(f"{folder}/{obj['name']}" for obj in page if obj.get("name"))
+        if len(page) < _STORAGE_PAGE:
+            break
+        offset += _STORAGE_PAGE
+    for i in range(0, len(paths), _DELETE_CHUNK):
+        store.remove(paths[i:i + _DELETE_CHUNK])
+
+
 @router.delete("/delete-account")
 async def delete_account(data: DeleteAccountRequest, request: Request):
     auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
@@ -565,36 +615,47 @@ async def delete_account(data: DeleteAccountRequest, request: Request):
                 if stripe_sub_id:
                     stripe.Subscription.cancel(stripe_sub_id)
         except Exception as e:
-            print(f"Stripe cancellation error (non-fatal): {e}")
+            print(f"[delete-account] Stripe cancellation failed for {user_id} (non-fatal): {e}")
 
-        # 2. Delete invoice_lines first (no user_id column, linked via invoice_id)
+        # 2. Revoke the TrueLayer consent while the token is still stored
         try:
-            invoices = supabase.table("invoices").select("id").eq("user_id", user_id).execute()
-            if invoices.data:
-                for inv in invoices.data:
-                    supabase.table("invoice_lines").delete().eq("invoice_id", inv["id"]).execute()
-        except Exception:
-            pass
+            from app.routers.banking import revoke_truelayer_token
+            await revoke_truelayer_token(user_id)
+        except Exception as e:
+            print(f"[delete-account] TrueLayer revoke failed for {user_id} (non-fatal): {e}")
 
-        # 3. Delete all user data. Cover every table that stores a user_id
+        # 3. Child rows without a user_id column, linked via their parent
+        _delete_children(user_id, "invoices", "id", ["invoice_lines", "invoice_reminders"], "invoice_id")
+        _delete_children(user_id, "quotes", "id", ["quote_lines"], "quote_id")
+        _delete_children(user_id, "product_groups", "id", ["product_group_items"], "group_id")
+        _delete_children(user_id, "accountant_invites", "token", ["accountant_portal_access_log"], "token")
+
+        # 4. Delete all user data. Cover every table that stores a user_id
         # so nothing is left orphaned referencing a deleted auth user —
         # especially accountant_invites (would otherwise leave valid
         # portal tokens pointing at a deleted owner) and the various
         # notification / device / bank-link tables.
         for table in [
-            "invoices", "expenses", "clients", "products", "user_profiles",
+            "invoices", "expenses", "clients", "product_groups", "products",
             "hours", "investments", "projects", "subscriptions",
             "accountant_invites", "client_invites", "quotes",
             "notifications", "user_devices", "fcm_device_tokens",
             "bank_transactions", "bank_transaction_links",
-            "invoice_reminders", "referral_signups",
+            "ai_usage", "trip_registrations", "file_imports",
+            "subscription_cancellation_events", "trial_warning_emails",
         ]:
-            try:
-                supabase.table(table).delete().eq("user_id", user_id).execute()
-            except Exception:
-                pass
+            _delete_rows(user_id, table, "user_id")
+        _delete_rows(user_id, "referrals", "referrer_user_id")
+        _delete_rows(user_id, "referral_signups", "new_user_id")
 
-        # 4. Send goodbye email (non-fatal)
+        # 5. Uploaded files (stored under <user_id>/ in each bucket)
+        for bucket in ("receipts", "logos"):
+            try:
+                _remove_storage_folder(bucket, user_id)
+            except Exception as e:
+                print(f"[delete-account] {bucket} storage cleanup failed for {user_id} (non-fatal): {e}")
+
+        # 6. Send goodbye email (non-fatal)
         try:
             if user_email:
                 resend.Emails.send({
@@ -639,7 +700,11 @@ async def delete_account(data: DeleteAccountRequest, request: Request):
         except Exception:
             pass
 
-        # 5. Delete auth user via direct REST call (bypasses Python client version quirks)
+        # 7. Profile last: it holds the bank tokens and billing ids the
+        # steps above read
+        _delete_rows(user_id, "user_profiles", "id")
+
+        # 8. Delete auth user via direct REST call (bypasses Python client version quirks)
         delete_resp = http_requests.delete(
             f"{settings.supabase_url}/auth/v1/admin/users/{user_id}",
             headers={

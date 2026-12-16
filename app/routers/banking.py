@@ -1891,13 +1891,9 @@ async def banking_report(
     )
 
 
-@router.delete("/disconnect")
-async def banking_disconnect(request: Request):
-    """Revoke the TrueLayer connection and clear local state."""
-    bigdogg_user_id = get_user_id(request)
-
-    # Best-effort revoke at TrueLayer. Their /api/delete endpoint
-    # invalidates the access token and the corresponding consent.
+async def revoke_truelayer_token(bigdogg_user_id: str) -> None:
+    """Best-effort revoke at TrueLayer. Their /api/delete endpoint
+    invalidates the access token and the corresponding consent."""
     profile_result = supabase.table("user_profiles")\
         .select("tl_access_token").eq("id", bigdogg_user_id).execute()
     access_token = (_decrypt_token(profile_result.data[0].get("tl_access_token"))
@@ -1911,6 +1907,14 @@ async def banking_disconnect(request: Request):
                 )
         except Exception as e:
             print(f"[truelayer] revoke failed (non-fatal): {e}")
+
+
+@router.delete("/disconnect")
+async def banking_disconnect(request: Request):
+    """Revoke the TrueLayer connection and clear local state."""
+    bigdogg_user_id = get_user_id(request)
+
+    await revoke_truelayer_token(bigdogg_user_id)
 
     supabase.table("user_profiles").update({
         "tl_access_token": None,
