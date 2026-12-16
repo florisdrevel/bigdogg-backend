@@ -84,11 +84,11 @@ def _load_groups_with_items(user_id: str) -> list:
 
 
 def _replace_items(group_id: str, items: List[GroupItemIn], user_id: str) -> None:
-    supabase.table("product_group_items").delete().eq("group_id", group_id).execute()
     if items:
         owned = supabase.table("products").select("id").eq("user_id", user_id).execute()
         own_ids = {p["id"] for p in (owned.data or [])}
         items = [it for it in items if it.product_id in own_ids]
+    supabase.table("product_group_items").delete().eq("group_id", group_id).execute()
     if items:
         rows = [{
             "group_id": group_id,
