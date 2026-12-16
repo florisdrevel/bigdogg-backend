@@ -261,8 +261,11 @@ async def test_fcm_register_moves_token_to_current_user(db, monkeypatch):
 # ── Stripe Connect webhook ─────────────────────────────────────
 
 def _connect_event(account, invoice_id, event_type="checkout.session.completed"):
-    return {"id": f"evt_{invoice_id}_{account}", "type": event_type, "account": account,
-            "data": {"object": {"metadata": {"invoice_id": invoice_id}, "payment_status": "paid"}}}
+    payload = {"id": f"evt_{invoice_id}_{account}", "type": event_type,
+               "data": {"object": {"metadata": {"invoice_id": invoice_id}, "payment_status": "paid"}}}
+    if account is not None:
+        payload["account"] = account
+    return payments_router.stripe.Event.construct_from(payload, "sk_test")
 
 
 @pytest.fixture

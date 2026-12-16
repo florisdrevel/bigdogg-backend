@@ -427,6 +427,8 @@ async def connect_webhook(request: Request):
         elif not isinstance(data, dict):
             data = dict(data)
 
+        account_id = event["account"] if "account" in event else None
+
         print(f"Connect webhook received: {event_type}")
 
         if event_type == "checkout.session.completed":
@@ -434,19 +436,19 @@ async def connect_webhook(request: Request):
             invoice_id = metadata.get("invoice_id")
             payment_status = data.get("payment_status")
             if invoice_id and payment_status == "paid":
-                _mark_connect_invoice_paid(invoice_id, event.get("account"))
+                _mark_connect_invoice_paid(invoice_id, account_id)
 
         elif event_type == "payment_intent.succeeded":
             metadata = data.get("metadata") or {}
             invoice_id = metadata.get("invoice_id")
             if invoice_id:
-                _mark_connect_invoice_paid(invoice_id, event.get("account"))
+                _mark_connect_invoice_paid(invoice_id, account_id)
 
         elif event_type == "charge.succeeded":
             metadata = data.get("metadata") or {}
             invoice_id = metadata.get("invoice_id")
             if invoice_id:
-                _mark_connect_invoice_paid(invoice_id, event.get("account"))
+                _mark_connect_invoice_paid(invoice_id, account_id)
 
     except Exception as e:
         print(f"Connect webhook processing error: {e}")
