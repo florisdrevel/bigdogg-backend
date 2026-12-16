@@ -5,6 +5,7 @@ from pydantic import BaseModel
 from app.database import supabase
 from app.routers.overview import get_quarter_dates, get_user_id
 from app.routers.pdf import TEAL, GOLD, LIGHT_GREY, MID_GREY, TEXT_SECONDARY
+from app.services.receipts import signed_receipt_url
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
@@ -14,30 +15,6 @@ from reportlab.lib.enums import TA_CENTER
 import io
 
 router = APIRouter()
-
-
-def _signed_receipt_url(receipt_value):
-    """Mint a short-lived signed URL for a stored receipt. Handles both
-    new path format and legacy public URLs. Returns None on failure.
-    Mirror of the same helper in expenses.py — duplicated to avoid
-    cross-router imports.
-    """
-    if not receipt_value:
-        return None
-    if receipt_value.startswith("http"):
-        marker = "/receipts/"
-        idx = receipt_value.find(marker)
-        if idx == -1:
-            return None
-        path = receipt_value[idx + len(marker):]
-    else:
-        path = receipt_value
-    try:
-        result = supabase.storage.from_("receipts").create_signed_url(path, 3600)
-        return result.get("signedURL") or result.get("signedUrl") or None
-    except Exception as e:
-        print(f"[reports/receipts] signed URL failed for {path}: {e}")
-        return None
 
 
 def compute_financials(user_id: str, start_date: str, end_date: str) -> dict:
@@ -338,7 +315,7 @@ async def get_quarter_detail(
         exp["total_incl_btw"] = round(amount_ex * (1 + rate / 100), 2)
         exp["amount"] = round(amount_ex, 2)
         if exp.get("receipt_url"):
-            signed = _signed_receipt_url(exp["receipt_url"])
+            signed = signed_receipt_url(exp["receipt_url"], user_id)
             if signed:
                 exp["receipt_url"] = signed
 

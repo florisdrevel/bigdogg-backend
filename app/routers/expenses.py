@@ -8,6 +8,7 @@ from app.routers.banking import schedule_reconcile
 from app.services.ai_quota import require_ai_access, record_ai_usage
 from app.services.tenant_db import require_owned_id, delete_owned, update_owned
 from app.services.depreciation import suggest_investment
+from app.services.receipts import signed_receipt_url
 import anthropic
 import base64
 import json
@@ -39,36 +40,6 @@ def get_user_id(request: Request) -> str:
         return user.user.id
     except Exception:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
-
-
-_SIGNED_URL_TTL = 3600  # 1 hour — long enough for the app to render the
-                       # image, short enough to keep blast radius small.
-
-
-def _signed_receipt_url(receipt_value):
-    """Mint a short-lived signed URL for a stored receipt. Accepts both
-    the new path format ("<user_id>/<expense_id>.<ext>") and legacy
-    public URLs (extracts the path after "/receipts/"). Returns None on
-    any failure — callers fall back to whatever was stored.
-    """
-    if not receipt_value:
-        return None
-    if receipt_value.startswith("http"):
-        marker = "/receipts/"
-        idx = receipt_value.find(marker)
-        if idx == -1:
-            return None
-        path = receipt_value[idx + len(marker):]
-    else:
-        path = receipt_value
-    try:
-        result = supabase.storage.from_("receipts").create_signed_url(
-            path, _SIGNED_URL_TTL,
-        )
-        return result.get("signedURL") or result.get("signedUrl") or None
-    except Exception as e:
-        print(f"[receipts] signed URL failed for {path}: {e}")
-        return None
 
 
 async def store_receipt_file(user_id: str, file_stem: str, file: UploadFile) -> str:
@@ -121,7 +92,7 @@ async def get_expenses(request: Request):
         rows = response.data or []
         for exp in rows:
             if exp.get("receipt_url"):
-                signed = _signed_receipt_url(exp["receipt_url"])
+                signed = signed_receipt_url(exp["receipt_url"], user_id)
                 if signed:
                     exp["receipt_url"] = signed
         return {"expenses": rows}
@@ -334,7 +305,7 @@ async def upload_receipt(expense_id: str, request: Request, file: UploadFile = F
             .eq("user_id", user_id)\
             .execute()
 
-        return {"receipt_url": _signed_receipt_url(file_path)}
+        return {"receipt_url": signed_receipt_url(file_path, user_id)}
     except HTTPException:
         raise
     except Exception as e:

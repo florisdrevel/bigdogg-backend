@@ -27,6 +27,7 @@ from fastapi.responses import Response, PlainTextResponse
 from datetime import datetime, timezone, timedelta, date
 from app.database import supabase
 from app.config import settings
+from app.services.receipts import signed_receipt_url
 import resend
 import csv
 import io
@@ -571,30 +572,6 @@ async def portal_invoices(token: str, request: Request, year: int | None = None)
     return {"year": y, "invoices": invoices}
 
 
-def _signed_receipt_url(receipt_value):
-    """Mint a short-lived signed URL for a stored receipt. Handles both
-    new path format and legacy public URLs. Returns None on failure.
-    Mirror of the same helper in expenses.py — duplicated to avoid
-    cross-router imports.
-    """
-    if not receipt_value:
-        return None
-    if receipt_value.startswith("http"):
-        marker = "/receipts/"
-        idx = receipt_value.find(marker)
-        if idx == -1:
-            return None
-        path = receipt_value[idx + len(marker):]
-    else:
-        path = receipt_value
-    try:
-        result = supabase.storage.from_("receipts").create_signed_url(path, 3600)
-        return result.get("signedURL") or result.get("signedUrl") or None
-    except Exception as e:
-        print(f"[accountants/receipts] signed URL failed for {path}: {e}")
-        return None
-
-
 @router.get("/portal/{token}/expenses")
 async def portal_expenses(token: str, request: Request, year: int | None = None):
     row = _resolve_portal_token(token, request)
@@ -613,7 +590,7 @@ async def portal_expenses(token: str, request: Request, year: int | None = None)
         ex = float(r.get("amount_ex_btw") or 0)
         btw = float(r.get("btw_amount") or 0)
         if r.get("receipt_url"):
-            signed = _signed_receipt_url(r["receipt_url"])
+            signed = signed_receipt_url(r["receipt_url"], owner_id)
             if signed:
                 r["receipt_url"] = signed
         out.append({**r, "amount_incl_btw": round(ex + btw, 2)})

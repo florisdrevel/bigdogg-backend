@@ -1,8 +1,9 @@
 ﻿from fastapi import APIRouter, HTTPException, Request, UploadFile, File
 from app.database import supabase
 from app.routers.banking import schedule_reconcile
-from app.routers.expenses import _signed_receipt_url, store_receipt_file
+from app.routers.expenses import store_receipt_file
 from app.services.depreciation import DEPRECIATION_THRESHOLD, DEFAULT_DEPRECIATION_YEARS
+from app.services.receipts import signed_receipt_url
 from app.services.tenant_db import delete_owned, get_owned
 from datetime import date
 
@@ -44,7 +45,7 @@ async def get_investments(request: Request):
             inv["depreciation_schedule"] = calculate_depreciation(float(inv["amount"]), inv["purchase_date"], inv.get("depreciation_years", 5))
             inv["current_year_depreciation"] = next((s["amount"] for s in inv["depreciation_schedule"] if s["year"] == current_year), 0)
             if inv.get("receipt_url"):
-                inv["receipt_url"] = _signed_receipt_url(inv["receipt_url"]) or inv["receipt_url"]
+                inv["receipt_url"] = signed_receipt_url(inv["receipt_url"], user_id) or inv["receipt_url"]
         return {"investments": investments}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -80,8 +81,6 @@ async def add_investment(request: Request):
         purchase_date = body.get("purchase_date", date.today().isoformat())
         depreciation_years = int(body.get("depreciation_years", 5))
         data = {"user_id": user_id, "description": description, "purchase_date": purchase_date, "amount": amount, "category": body.get("category", "general"), "depreciation_years": depreciation_years}
-        if body.get("receipt_url"):
-            data["receipt_url"] = body["receipt_url"]
         inv = _insert_investment(data)
         if inv:
             inv["depreciation_schedule"] = calculate_depreciation(amount, purchase_date, depreciation_years)
@@ -113,7 +112,7 @@ async def upload_investment_receipt(investment_id: str, request: Request, file: 
     try:
         file_path = await store_receipt_file(user_id, f"investment-{investment_id}", file)
         supabase.table("investments").update({"receipt_url": file_path}).eq("id", investment_id).eq("user_id", user_id).execute()
-        return {"receipt_url": _signed_receipt_url(file_path)}
+        return {"receipt_url": signed_receipt_url(file_path, user_id)}
     except Exception as e:
         print(f"UPLOAD INVESTMENT RECEIPT ERROR: {type(e).__name__}: {e}")
         raise HTTPException(status_code=400, detail=str(e))

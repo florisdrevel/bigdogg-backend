@@ -7,6 +7,7 @@ from fastapi import HTTPException
 
 from app.routers import investments as investments_router
 from app.services import depreciation
+from app.services import receipts
 from app.services import tenant_db
 from app.services.depreciation import annual_depreciation, suggest_investment
 from tests.fake_supabase import FakeSupabase
@@ -52,7 +53,7 @@ def db(monkeypatch):
         "investments": [{"id": "i-A", "user_id": "user-A", "amount": 900, "purchase_date": "2026-01-01",
                          "description": "Desk", "receipt_url": "user-A/investment-i-A.jpg"}],
     })
-    for mod in (investments_router, tenant_db):
+    for mod in (investments_router, tenant_db, receipts):
         monkeypatch.setattr(mod, "supabase", fake)
     from app.routers import expenses as expenses_router
     monkeypatch.setattr(expenses_router, "supabase", fake)
