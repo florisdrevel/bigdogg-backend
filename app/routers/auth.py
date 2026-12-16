@@ -4,7 +4,7 @@ from app.config import settings
 resend.api_key = settings.resend_api_key
 from pydantic import BaseModel, EmailStr
 from typing import Optional
-from app.database import supabase
+from app.database import supabase, new_auth_client
 from app.routers.notifications import create_notification, user_language
 from supabase import AuthApiError, AuthRetryableError
 from app.services.rate_limit import SlidingWindowLimiter, client_ip
@@ -281,7 +281,7 @@ def _verify_current_password(email: str, current_password: str) -> None:
     if not current_password:
         raise HTTPException(status_code=401, detail="Current password is incorrect")
     try:
-        supabase.auth.sign_in_with_password({
+        new_auth_client().auth.sign_in_with_password({
             "email": email,
             "password": current_password,
         })
@@ -293,7 +293,7 @@ def _verify_current_password(email: str, current_password: str) -> None:
 async def register(data: RegisterRequest, request: Request):
     _register_ip_limiter.check(f"register:ip:{client_ip(request)}")
     try:
-        response = supabase.auth.sign_up({
+        response = new_auth_client().auth.sign_up({
             "email": data.email,
             "password": data.password,
             "options": {
@@ -367,7 +367,7 @@ async def login(data: LoginRequest, request: Request):
     _login_ip_limiter.check(f"login:ip:{ip}")
     _login_email_limiter.check(f"login:email:{data.email.lower()}")
     try:
-        response = supabase.auth.sign_in_with_password({
+        response = new_auth_client().auth.sign_in_with_password({
             "email": data.email,
             "password": data.password
         })
@@ -415,7 +415,7 @@ async def login(data: LoginRequest, request: Request):
 @router.post("/refresh")
 async def refresh_token(data: RefreshRequest):
     try:
-        response = supabase.auth.refresh_session(data.refresh_token)
+        response = new_auth_client().auth.refresh_session(data.refresh_token)
         if response.session is None:
             raise HTTPException(status_code=401, detail="Invalid refresh token")
         return {
@@ -442,11 +442,7 @@ async def refresh_token(data: RefreshRequest):
 
 @router.post("/logout")
 async def logout():
-    try:
-        supabase.auth.sign_out()
-        return {"message": "Logged out successfully"}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+    return {"message": "Logged out successfully"}
 
 
 @router.post("/reset-password")

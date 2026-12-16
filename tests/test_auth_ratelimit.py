@@ -37,8 +37,8 @@ async def test_login_rate_limited_per_ip(monkeypatch):
                         SlidingWindowLimiter(max_hits=2, window_seconds=300))
     monkeypatch.setattr(auth_router, "_login_email_limiter",
                         SlidingWindowLimiter(max_hits=100, window_seconds=900))
-    monkeypatch.setattr(auth_router, "supabase",
-                        _fake_supabase(sign_in_with_password=_raiser("bad creds")))
+    monkeypatch.setattr(auth_router, "new_auth_client",
+                        lambda: _fake_supabase(sign_in_with_password=_raiser("bad creds")))
     body = auth_router.LoginRequest(email="a@b.com", password="x")
 
     for _ in range(2):  # within allowance → reaches the (failed) auth path
@@ -57,8 +57,8 @@ async def test_login_rate_limited_per_email_across_ips(monkeypatch):
                         SlidingWindowLimiter(max_hits=100, window_seconds=300))
     monkeypatch.setattr(auth_router, "_login_email_limiter",
                         SlidingWindowLimiter(max_hits=2, window_seconds=900))
-    monkeypatch.setattr(auth_router, "supabase",
-                        _fake_supabase(sign_in_with_password=_raiser("bad creds")))
+    monkeypatch.setattr(auth_router, "new_auth_client",
+                        lambda: _fake_supabase(sign_in_with_password=_raiser("bad creds")))
     body = auth_router.LoginRequest(email="victim@b.com", password="x")
 
     for ip in ("1.1.1.1", "2.2.2.2"):  # different IPs, same email
@@ -88,8 +88,8 @@ async def test_register_rate_limited(monkeypatch):
     monkeypatch.setattr(auth_router, "_register_ip_limiter",
                         SlidingWindowLimiter(max_hits=1, window_seconds=3600))
     ok_user = SimpleNamespace(id="u1", identities=[object()], user_metadata={})
-    monkeypatch.setattr(auth_router, "supabase",
-                        _fake_supabase(sign_up=lambda _d: SimpleNamespace(user=ok_user)))
+    monkeypatch.setattr(auth_router, "new_auth_client",
+                        lambda: _fake_supabase(sign_up=lambda _d: SimpleNamespace(user=ok_user)))
     body = auth_router.RegisterRequest(email="a@b.com", password="secret12", full_name="A")
 
     await auth_router.register(body, _req())          # first allowed
@@ -103,8 +103,8 @@ async def test_register_rate_limited(monkeypatch):
 async def test_register_error_is_generic(monkeypatch):
     monkeypatch.setattr(auth_router, "_register_ip_limiter",
                         SlidingWindowLimiter(max_hits=100, window_seconds=3600))
-    monkeypatch.setattr(auth_router, "supabase",
-                        _fake_supabase(sign_up=_raiser("SECRET supabase connstring leak")))
+    monkeypatch.setattr(auth_router, "new_auth_client",
+                        lambda: _fake_supabase(sign_up=_raiser("SECRET supabase connstring leak")))
     body = auth_router.RegisterRequest(email="a@b.com", password="secret12", full_name="A")
 
     with pytest.raises(HTTPException) as exc:
