@@ -13,6 +13,16 @@ import resend
 router = APIRouter()
 resend.api_key = settings.resend_api_key
 
+INVOICE_STATUSES = ("draft", "sent", "paid", "overdue")
+
+
+def _checked_status(status):
+    if status in (None, ""):
+        return None
+    if status not in INVOICE_STATUSES:
+        raise HTTPException(status_code=400, detail="invalid status")
+    return status
+
 
 class InvoiceLine(BaseModel):
     description: str
@@ -265,7 +275,9 @@ async def update_status(invoice_id: str, request: Request):
     require_active_access(user_id)
     try:
         body = await request.json()
-        status = body.get("status")
+        status = _checked_status(body.get("status"))
+        if status is None:
+            return {"message": "Status updated"}
         if status == "paid" and mark_paid_and_notify(invoice_id, user_id):
             return {"message": "Status updated"}
         supabase.table("invoices")\
@@ -274,6 +286,8 @@ async def update_status(invoice_id: str, request: Request):
             .eq("user_id", user_id)\
             .execute()
         return {"message": "Status updated"}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -400,6 +414,8 @@ async def update_invoice(invoice_id: str, request: Request):
         # Finding #8: re-assigning a project must point at the caller's own project.
         if update.get("project_id"):
             require_owned_id("projects", update["project_id"], user_id)
+        if "status" in update and _checked_status(update["status"]) is None:
+            update.pop("status")
         if update.get("status") == "paid" and mark_paid_and_notify(invoice_id, user_id):
             update.pop("status")
         if update:
