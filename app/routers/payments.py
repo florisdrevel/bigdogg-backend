@@ -193,8 +193,8 @@ def _claim_event(event_id: str, event_type: str) -> bool:
     """Race-safe idempotency claim for Stripe webhook events.
 
     Returns True if this delivery should process the event, False if a
-    previous delivery already claimed it (or if the claim insert errored
-    transiently — we prefer Stripe-retry over double-processing).
+    previous delivery already claimed it. Any other claim error raises 503
+    so Stripe retries the delivery instead of it being dropped.
 
     Backed by the stripe_processed_events table whose primary key is
     event_id, so concurrent deliveries race on the insert and the loser
@@ -213,12 +213,9 @@ def _claim_event(event_id: str, event_type: str) -> bool:
         msg = str(e)
         if "23505" in msg or "duplicate key" in msg.lower():
             print(f"[stripe] event {event_id} already processed; deduping")
-        else:
-            # Transient DB issue — be conservative and skip processing
-            # rather than risk a duplicate "you got paid!" email. Stripe
-            # will retry next time if it really was a first delivery.
-            print(f"[stripe] claim insert failed for {event_id}: {e}")
-        return False
+            return False
+        print(f"[stripe] claim insert failed for {event_id}: {e}")
+        raise HTTPException(status_code=503, detail="event_claim_failed")
 
 
 @router.post("/connect")

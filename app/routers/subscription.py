@@ -4,10 +4,12 @@ from pydantic import BaseModel
 from typing import Optional
 from app.database import supabase
 from app.config import settings
+from app.routers.payments import _claim_event
 from datetime import datetime, timezone, timedelta, date
 import stripe
 import json
 import resend
+import uuid
 
 router = APIRouter()
 stripe.api_key = settings.stripe_secret_key
@@ -87,6 +89,48 @@ def _user_has_recent_offer(user_id: str) -> bool:
         .limit(1)\
         .execute()
     return bool(result.data)
+
+
+def _claim_retention_offer(
+    user_id: str, reason: str, comment: Optional[str], plan: Optional[str],
+) -> Optional[str]:
+    """Records the offer_accepted event BEFORE anything is granted and
+    returns its id only if it is the sole accepted offer in the cooldown
+    window. Of two concurrent claims at most one sees only its own row,
+    so the credit can never be granted twice.
+    """
+    now = datetime.now(timezone.utc)
+    claim_id = str(uuid.uuid4())
+    supabase.table("subscription_cancellation_events").insert({
+        "id": claim_id,
+        "user_id": user_id,
+        "happened_at": now.isoformat(),
+        "reason": reason,
+        "comment": comment,
+        "outcome": "offer_accepted",
+        "plan_at_event": plan,
+    }).execute()
+    cutoff = (now - timedelta(days=RETENTION_COOLDOWN_DAYS)).isoformat()
+    rows = supabase.table("subscription_cancellation_events")\
+        .select("id")\
+        .eq("user_id", user_id)\
+        .eq("outcome", "offer_accepted")\
+        .gte("happened_at", cutoff)\
+        .execute()
+    if [r.get("id") for r in (rows.data or [])] == [claim_id]:
+        return claim_id
+    _release_retention_offer(claim_id)
+    return None
+
+
+def _release_retention_offer(claim_id: str) -> None:
+    try:
+        supabase.table("subscription_cancellation_events")\
+            .delete()\
+            .eq("id", claim_id)\
+            .execute()
+    except Exception as e:
+        print(f"Retention offer claim release failed for {claim_id}: {e}")
 
 
 def get_user_id(request: Request) -> str:
@@ -234,76 +278,91 @@ def maybe_grant_referral_bonus(referrer_user_id: str) -> dict:
         bonuses_to_grant = eligible - applied
         status = sub_row.get("status")
 
-        # Strategy: paid users get a Stripe credit (saves them money on the
-        # next invoice). If the Stripe call fails for any reason — bad
-        # customer_id, test/live mismatch, transient API error — we fall
-        # back to extending bonus_active_until so the tracking is never lost
-        # and the user always sees the counter advance.
-        stripe_credit_applied = False
-        if status == "active":
-            customer_id = sub_row.get("stripe_customer_id")
-            if customer_id:
-                try:
-                    stripe.Customer.create_balance_transaction(
-                        customer_id,
-                        amount=-PRICE_AMOUNT * bonuses_to_grant,
-                        currency=PRICE_CURRENCY,
-                        description=(
-                            f"BigDogg referral bonus: "
-                            f"{bonuses_to_grant} maand(en) gratis"
-                        ),
-                    )
-                    stripe_credit_applied = True
-                    print(
-                        f"[referral-bonus] granted {bonuses_to_grant} Stripe "
-                        f"credit(s) to paid user {referrer_user_id}"
-                    )
-                except Exception as stripe_err:
-                    print(
-                        f"[referral-bonus] Stripe credit failed for "
-                        f"{referrer_user_id}: {stripe_err}. "
-                        "Falling back to bonus_active_until extension."
-                    )
-            else:
-                print(
-                    f"[referral-bonus] paid user {referrer_user_id} has no "
-                    "stripe_customer_id; falling back to "
-                    "bonus_active_until extension."
-                )
-
-        if not stripe_credit_applied:
-            # Trial users, paid-but-broken-Stripe users, expired users —
-            # extend bonus_active_until so the bonus is always tracked.
-            now = datetime.now(timezone.utc)
-            base = now
-            if current_until:
-                try:
-                    cu = datetime.fromisoformat(
-                        current_until.replace("Z", "+00:00")
-                    )
-                    if cu > base:
-                        base = cu
-                except Exception:
-                    pass
-            new_until = base + timedelta(
-                days=REFERRAL_BONUS_DAYS * bonuses_to_grant
-            )
-            supabase.table("subscriptions")\
-                .update({"bonus_active_until": new_until.isoformat()})\
-                .eq("user_id", referrer_user_id)\
-                .execute()
-            state["bonus_active_until"] = new_until.isoformat()
-            print(
-                f"[referral-bonus] extended bonus_active_until to "
-                f"{new_until.isoformat()} (+{bonuses_to_grant} month(s)) "
-                f"for {referrer_user_id}"
-            )
-
-        # Persist applied count regardless of which path applied the bonus
-        supabase.table("subscriptions")\
+        # Claim the bonuses before granting them: only the call whose
+        # conditional update still sees the old applied count may grant.
+        raw_applied = sub_row.get("bonus_months_applied")
+        claim = supabase.table("subscriptions")\
             .update({"bonus_months_applied": eligible})\
-            .eq("user_id", referrer_user_id)\
-            .execute()
+            .eq("user_id", referrer_user_id)
+        if raw_applied is None:
+            claim = claim.is_("bonus_months_applied", "null")
+        else:
+            claim = claim.eq("bonus_months_applied", raw_applied)
+        if not claim.execute().data:
+            return state
+
+        try:
+            # Strategy: paid users get a Stripe credit (saves them money on the
+            # next invoice). If the Stripe call fails for any reason — bad
+            # customer_id, test/live mismatch, transient API error — we fall
+            # back to extending bonus_active_until so the tracking is never lost
+            # and the user always sees the counter advance.
+            stripe_credit_applied = False
+            if status == "active":
+                customer_id = sub_row.get("stripe_customer_id")
+                if customer_id:
+                    try:
+                        stripe.Customer.create_balance_transaction(
+                            customer_id,
+                            amount=-PRICE_AMOUNT * bonuses_to_grant,
+                            currency=PRICE_CURRENCY,
+                            description=(
+                                f"BigDogg referral bonus: "
+                                f"{bonuses_to_grant} maand(en) gratis"
+                            ),
+                        )
+                        stripe_credit_applied = True
+                        print(
+                            f"[referral-bonus] granted {bonuses_to_grant} Stripe "
+                            f"credit(s) to paid user {referrer_user_id}"
+                        )
+                    except Exception as stripe_err:
+                        print(
+                            f"[referral-bonus] Stripe credit failed for "
+                            f"{referrer_user_id}: {stripe_err}. "
+                            "Falling back to bonus_active_until extension."
+                        )
+                else:
+                    print(
+                        f"[referral-bonus] paid user {referrer_user_id} has no "
+                        "stripe_customer_id; falling back to "
+                        "bonus_active_until extension."
+                    )
+
+            if not stripe_credit_applied:
+                # Trial users, paid-but-broken-Stripe users, expired users —
+                # extend bonus_active_until so the bonus is always tracked.
+                now = datetime.now(timezone.utc)
+                base = now
+                if current_until:
+                    try:
+                        cu = datetime.fromisoformat(
+                            current_until.replace("Z", "+00:00")
+                        )
+                        if cu > base:
+                            base = cu
+                    except Exception:
+                        pass
+                new_until = base + timedelta(
+                    days=REFERRAL_BONUS_DAYS * bonuses_to_grant
+                )
+                supabase.table("subscriptions")\
+                    .update({"bonus_active_until": new_until.isoformat()})\
+                    .eq("user_id", referrer_user_id)\
+                    .execute()
+                state["bonus_active_until"] = new_until.isoformat()
+                print(
+                    f"[referral-bonus] extended bonus_active_until to "
+                    f"{new_until.isoformat()} (+{bonuses_to_grant} month(s)) "
+                    f"for {referrer_user_id}"
+                )
+        except Exception:
+            supabase.table("subscriptions")\
+                .update({"bonus_months_applied": raw_applied or 0})\
+                .eq("user_id", referrer_user_id)\
+                .eq("bonus_months_applied", eligible)\
+                .execute()
+            raise
 
         state["applied"] = eligible
         state["newly_granted"] = bonuses_to_grant
@@ -594,11 +653,16 @@ async def get_usage_summary(request: Request):
         # user's first invoice. We don't expose the auth user object here
         # so we approximate.
         sub = supabase.table("subscriptions")\
-            .select("created_at")\
+            .select("created_at, status")\
             .eq("user_id", user_id)\
             .execute()
         member_since = (
             sub.data[0].get("created_at") if sub.data else None
+        )
+        offer_available = bool(
+            sub.data
+            and sub.data[0].get("status") == "active"
+            and not _user_has_recent_offer(user_id)
         )
 
         return {
@@ -607,7 +671,7 @@ async def get_usage_summary(request: Request):
             "expenses_count": expenses_count,
             "revenue_tracked": round(revenue_tracked, 2),
             "member_since": member_since,
-            "offer_available": not _user_has_recent_offer(user_id),
+            "offer_available": offer_available,
             "offer_months": RETENTION_OFFER_MONTHS,
         }
     except Exception as e:
@@ -661,8 +725,12 @@ async def cancel_subscription(request: Request, data: CancelRequest):
     if (
         data.accept_offer
         and reason in REASONS_WITH_OFFER
+        and sub.get("status") == "active"
         and not _user_has_recent_offer(user_id)
     ):
+        claim_id = _claim_retention_offer(user_id, reason, data.comment, plan)
+        if not claim_id:
+            raise HTTPException(status_code=409, detail="offer_already_claimed")
         stripe_reference = None
         new_ends_at = None
         try:
@@ -736,16 +804,16 @@ async def cancel_subscription(request: Request, data: CancelRequest):
                         f"bonus_extension_{new_until.date()}"
                     )
         except Exception as e:
+            _release_retention_offer(claim_id)
             raise HTTPException(status_code=500, detail=str(e))
 
-        supabase.table("subscription_cancellation_events").insert({
-            "user_id": user_id,
-            "reason": reason,
-            "comment": data.comment,
-            "outcome": "offer_accepted",
-            "stripe_reference": stripe_reference,
-            "plan_at_event": plan,
-        }).execute()
+        try:
+            supabase.table("subscription_cancellation_events")\
+                .update({"stripe_reference": stripe_reference})\
+                .eq("id", claim_id)\
+                .execute()
+        except Exception as e:
+            print(f"Retention offer reference update failed for {user_id}: {e}")
 
         return {
             "outcome": "offer_accepted",
@@ -1627,6 +1695,16 @@ async def stripe_webhook(request: Request):
     except Exception as e:
         print(f"Webhook parse error: {str(e)}")
         raise HTTPException(status_code=400, detail="invalid_payload")
+
+    # Own key prefix: payments.py claims the raw event id, and both
+    # endpoints may be subscribed to the same events. This endpoint never
+    # had a claim, so a failing claim store must not stop processing.
+    try:
+        claimed = _claim_event(f"sub:{event['id']}", event["type"])
+    except HTTPException:
+        claimed = True
+    if not claimed:
+        return {"status": "ok", "deduplicated": True}
 
     try:
         event_type = event["type"]
