@@ -5,7 +5,7 @@ from datetime import date
 from app.database import supabase
 from app.config import settings
 from app.routers.banking import schedule_reconcile
-from app.services.ai_quota import require_ai_quota, record_ai_usage
+from app.services.ai_quota import require_ai_access, record_ai_usage
 from app.services.tenant_db import require_owned_id, delete_owned, update_owned
 from app.services.depreciation import suggest_investment
 import anthropic
@@ -132,8 +132,8 @@ async def get_expenses(request: Request):
 @router.post("/")
 async def create_expense(expense: ExpenseCreate, request: Request):
     user_id = get_user_id(request)
-    from app.routers.subscription import require_active_paid
-    require_active_paid(user_id)
+    from app.routers.subscription import require_active_access
+    require_active_access(user_id)
     try:
         btw_amount = round(expense.amount_ex_btw * expense.btw_rate / 100, 2)
         expense_date = expense.expense_date or str(date.today())
@@ -174,7 +174,7 @@ def _extract_json(text: str) -> dict:
 @router.post("/parse-receipt")
 async def parse_receipt(request: Request, file: UploadFile = File(...)):
     user_id = get_user_id(request)
-    require_ai_quota(user_id, "parse-receipt")
+    require_ai_access(user_id, "parse-receipt")
     try:
         content = await file.read()
 

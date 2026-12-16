@@ -40,7 +40,7 @@ def db(monkeypatch):
     for mod in (hours_router, expenses_router, tenant_db):
         monkeypatch.setattr(mod, "supabase", fake)
     # Neutralise the paywall + bank-reconcile side-effects on the expense path.
-    monkeypatch.setattr(subscription_router, "require_active_paid", lambda _uid: None)
+    monkeypatch.setattr(subscription_router, "require_active_access", lambda _uid: "paid")
     monkeypatch.setattr(expenses_router, "schedule_reconcile", lambda _uid: None)
     return fake
 

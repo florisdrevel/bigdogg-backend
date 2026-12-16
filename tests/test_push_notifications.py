@@ -28,7 +28,7 @@ def db(monkeypatch):
             {"id": "inv-B", "user_id": "user-B", "status": "sent",
              "invoice_number": "B-1", "total_incl_btw": 10.0, "client_name": "Delta"},
         ],
-        "profiles": [
+        "user_profiles": [
             {"id": "user-A", "language": "nl"},
             {"id": "user-B", "language": "en"},
         ],
@@ -57,7 +57,7 @@ def _req(body):
 
 def _as_user(monkeypatch, uid):
     monkeypatch.setattr(invoices, "get_user_id", lambda _r: uid)
-    monkeypatch.setattr(invoices, "require_active_paid", lambda _u: None)
+    monkeypatch.setattr(invoices, "require_active_access", lambda _u: "paid")
 
 
 def _status(db, invoice_id):

@@ -18,7 +18,7 @@ imported as expenses via POST /expenses/.
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File
 from app.database import supabase
 from app.config import settings
-from app.services.ai_quota import require_ai_quota, record_ai_usage
+from app.services.ai_quota import require_ai_access, record_ai_usage
 import anthropic
 import base64
 import json
@@ -86,7 +86,7 @@ def _strip_fences(text: str) -> str:
 @router.post("/parse-statement")
 async def parse_statement(request: Request, file: UploadFile = File(...)):
     user_id = get_user_id(request)
-    require_ai_quota(user_id, "parse-statement")
+    require_ai_access(user_id, "parse-statement")
 
     raw = await file.read()
     if not raw:

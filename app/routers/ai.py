@@ -3,8 +3,7 @@ from pydantic import BaseModel
 from anthropic import Anthropic
 from app.database import supabase
 from app.config import settings
-from app.routers.subscription import require_active_paid
-from app.services.ai_quota import require_ai_quota, record_ai_usage
+from app.services.ai_quota import require_ai_access, record_ai_usage
 import json
 
 router = APIRouter()
@@ -30,8 +29,7 @@ def get_user_id(request: Request) -> str:
 @router.post("/parse-invoice")
 async def parse_invoice_prompt(data: PromptRequest, request: Request):
     user_id = get_user_id(request)
-    require_active_paid(user_id)
-    require_ai_quota(user_id, "parse-invoice")
+    require_ai_access(user_id, "parse-invoice")
 
     products = supabase.table("products")\
         .select("*")\
@@ -117,12 +115,11 @@ async def parse_quote_prompt(data: PromptRequest, request: Request):
     Same prompt → structured-data flow as /parse-invoice, but framed as a
     quote (offerte). Returns {client_id, client_name, lines[…], confidence,
     notes} ready to feed into POST /api/v1/quotes/.
-    Gated by `require_active_paid` so trial-expired users hit a 403 here
-    too rather than burning Anthropic tokens.
+    Gated by `require_ai_access`: trial users get a small daily allowance,
+    expired users get a 403 instead of burning Anthropic tokens.
     """
     user_id = get_user_id(request)
-    require_active_paid(user_id)
-    require_ai_quota(user_id, "parse-quote")
+    require_ai_access(user_id, "parse-quote")
 
     products = supabase.table("products")\
         .select("*")\

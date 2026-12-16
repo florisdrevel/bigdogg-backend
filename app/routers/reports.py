@@ -271,8 +271,8 @@ async def download_btw_report(
     user_id, _ = resolve_download_identity(
         request, scope="btw_pdf", legacy_jwt=token)
     # BTW report is a paid feature — block trial-expired users.
-    from app.routers.subscription import require_active_paid
-    require_active_paid(user_id)
+    from app.routers.subscription import require_active_access
+    require_active_access(user_id)
     today = date.today()
     if year is None:
         year = today.year

@@ -55,6 +55,7 @@ from app.routers.notifications import create_notification
 from app.services.invoice_paid import mark_paid_and_notify
 from app.services.bank_statement_parser import parse_statement
 from app.services.tenant_db import require_owned_id, update_owned
+from app.services.ai_quota import require_ai_access, record_ai_usage
 
 
 router = APIRouter()
@@ -1377,7 +1378,7 @@ async def create_investment_from_transaction(tx_id: str, request: Request):
 
 
 # ─── Manual statement upload (MT940 / CAMT.053 / PDF) ───────────
-async def _parse_pdf_statement(raw: bytes) -> Tuple[str, List[dict]]:
+async def _parse_pdf_statement(raw: bytes, user_id: str = "") -> Tuple[str, List[dict]]:
     """Extract transactions from a PDF bank statement using Claude vision.
 
     Most NL banks let users download a monthly statement as a PDF
@@ -1432,6 +1433,7 @@ Rules:
         }],
     )
 
+    record_ai_usage(user_id, "bank-import-pdf", msg)
     raw_text = msg.content[0].text.strip()
     # Strip markdown fencing if Claude returned any despite the prompt.
     if raw_text.startswith("```"):
@@ -1498,8 +1500,9 @@ async def import_bank_statement(request: Request, file: UploadFile = File(...)):
     # PDF magic bytes — try Claude vision before falling through to the
     # local MT940/CAMT detection (those text formats never start with %PDF).
     if raw[:5] == b"%PDF-":
+        require_ai_access(user_id, "bank-import-pdf")
         try:
-            fmt, parsed = await _parse_pdf_statement(raw)
+            fmt, parsed = await _parse_pdf_statement(raw, user_id)
         except HTTPException:
             raise
         except Exception as e:

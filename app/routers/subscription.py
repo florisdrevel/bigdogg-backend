@@ -101,32 +101,51 @@ def get_user_id(request: Request) -> str:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 
-def require_active_paid(user_id: str):
-    """Raises 403 if the user has no usable subscription.
+def _parse_ts(value) -> Optional[datetime]:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except Exception:
+        return None
 
-    "Active" covers monthly and yearly subscribers plus the
-    referral-bonus grace period.
-    """
+
+def get_access_tier(user_id: str) -> Optional[str]:
+    """'paid' for active subscribers and an active referral bonus,
+    'trial' during an unexpired trial, otherwise None."""
     result = supabase.table("subscriptions")\
-        .select("status, bonus_active_until")\
+        .select("status, trial_ends_at, bonus_active_until")\
         .eq("user_id", user_id)\
         .execute()
     if not result.data:
-        raise HTTPException(status_code=403, detail="paid_tier_required")
+        return None
     row = result.data[0]
+    now = datetime.now(timezone.utc)
     if row.get("status") == "active":
-        return
-    bonus_until = row.get("bonus_active_until")
-    if bonus_until:
-        try:
-            until = datetime.fromisoformat(
-                bonus_until.replace("Z", "+00:00")
-            )
-            if until > datetime.now(timezone.utc):
-                return
-        except Exception:
-            pass
-    raise HTTPException(status_code=403, detail="paid_tier_required")
+        return "paid"
+    bonus_until = _parse_ts(row.get("bonus_active_until"))
+    if bonus_until and bonus_until > now:
+        return "paid"
+    trial_ends = _parse_ts(row.get("trial_ends_at"))
+    if row.get("status") == "trial" and trial_ends and trial_ends > now:
+        return "trial"
+    return None
+
+
+def require_active_paid(user_id: str):
+    """Raises 403 unless the user is a paying subscriber (or has an active
+    referral bonus). For features too costly to offer during the trial."""
+    if get_access_tier(user_id) != "paid":
+        raise HTTPException(status_code=403, detail="paid_tier_required")
+
+
+def require_active_access(user_id: str) -> str:
+    """Raises 403 unless the user is paying or in an unexpired trial.
+    Returns the tier ('paid' or 'trial')."""
+    tier = get_access_tier(user_id)
+    if tier is None:
+        raise HTTPException(status_code=403, detail="paid_tier_required")
+    return tier
 
 
 def get_user_plan(user_id: str) -> Optional[str]:

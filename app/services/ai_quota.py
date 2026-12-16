@@ -16,9 +16,25 @@ from app.database import supabase
 DAILY_CALL_LIMIT = 200
 # 1M output tokens/day ≈ €5/day at current Claude Sonnet 4 output rates.
 DAILY_TOKEN_LIMIT = 1_000_000
+TRIAL_DAILY_CALL_LIMIT = 15
+
+_TRIAL_LIMIT_MSG = {
+    "nl": "Je hebt vandaag het maximum van {n} AI-acties in je proefperiode bereikt. Morgen kun je weer verder, of neem een abonnement voor meer.",
+    "en": "You've reached today's limit of {n} AI actions during your trial. You can continue tomorrow, or subscribe for more.",
+}
 
 
-def require_ai_quota(user_id: str, endpoint: str) -> None:
+def require_ai_access(user_id: str, endpoint: str) -> str:
+    """Entitlement + quota gate for AI endpoints. Paying users get the
+    normal budget; trial users get a small daily allowance so the AI
+    features can be tried without an open-ended Anthropic bill."""
+    from app.routers.subscription import require_active_access
+    tier = require_active_access(user_id)
+    require_ai_quota(user_id, endpoint, trial=(tier == "trial"))
+    return tier
+
+
+def require_ai_quota(user_id: str, endpoint: str, trial: bool = False) -> None:
     """Raise 429 if the user has exhausted their 24-hour AI budget."""
     if not user_id:
         return
@@ -29,6 +45,13 @@ def require_ai_quota(user_id: str, endpoint: str) -> None:
         .gte("created_at", cutoff)\
         .execute()
     count = rows.count if rows.count is not None else len(rows.data or [])
+    if trial and count >= TRIAL_DAILY_CALL_LIMIT:
+        from app.routers.notifications import user_language
+        lang = "en" if user_language(user_id) == "en" else "nl"
+        raise HTTPException(
+            status_code=429,
+            detail=_TRIAL_LIMIT_MSG[lang].format(n=TRIAL_DAILY_CALL_LIMIT),
+        )
     if count >= DAILY_CALL_LIMIT:
         raise HTTPException(
             status_code=429,

@@ -37,7 +37,7 @@ def get_user_id(request: Request) -> str:
 
 def user_language(user_id: str) -> str:
     try:
-        result = supabase.table("profiles").select("language")\
+        result = supabase.table("user_profiles").select("language")\
             .eq("id", user_id).limit(1).execute()
         lang = ((result.data or [{}])[0].get("language") or "nl").lower()
         return lang if lang in ("nl", "en") else "nl"
