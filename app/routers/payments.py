@@ -34,10 +34,32 @@ def get_profile(user_id: str) -> dict:
     return result.data[0] if result.data else {}
 
 
-def _mark_invoice_paid(invoice_id: str):
+def _connect_invoice_owner(invoice_id: str, account_id) -> str | None:
+    """The invoice's owner, only when the event came from that owner's
+    connected Stripe account."""
+    if not account_id:
+        return None
+    inv = supabase.table("invoices").select("user_id").eq("id", invoice_id).limit(1).execute()
+    if not inv.data:
+        return None
+    owner_id = inv.data[0].get("user_id")
+    if not owner_id or get_profile(owner_id).get("stripe_connect_account_id") != account_id:
+        return None
+    return owner_id
+
+
+def _mark_connect_invoice_paid(invoice_id: str, account_id) -> None:
+    owner_id = _connect_invoice_owner(invoice_id, account_id)
+    if not owner_id:
+        print(f"Connect webhook: invoice {invoice_id} does not belong to account {account_id}; skipped")
+        return
+    _mark_invoice_paid(invoice_id, owner_id)
+
+
+def _mark_invoice_paid(invoice_id: str, user_id: str | None = None):
     """Mark an invoice as paid and disable its payment link."""
     try:
-        transitioned = transition_to_paid(invoice_id, from_statuses=None)
+        transitioned = transition_to_paid(invoice_id, user_id, from_statuses=None)
 
         # Deactivate the payment link on Stripe so it can't be paid twice
         inv = supabase.table("invoices")\
@@ -412,19 +434,19 @@ async def connect_webhook(request: Request):
             invoice_id = metadata.get("invoice_id")
             payment_status = data.get("payment_status")
             if invoice_id and payment_status == "paid":
-                _mark_invoice_paid(invoice_id)
+                _mark_connect_invoice_paid(invoice_id, event.get("account"))
 
         elif event_type == "payment_intent.succeeded":
             metadata = data.get("metadata") or {}
             invoice_id = metadata.get("invoice_id")
             if invoice_id:
-                _mark_invoice_paid(invoice_id)
+                _mark_connect_invoice_paid(invoice_id, event.get("account"))
 
         elif event_type == "charge.succeeded":
             metadata = data.get("metadata") or {}
             invoice_id = metadata.get("invoice_id")
             if invoice_id:
-                _mark_invoice_paid(invoice_id)
+                _mark_connect_invoice_paid(invoice_id, event.get("account"))
 
     except Exception as e:
         print(f"Connect webhook processing error: {e}")
