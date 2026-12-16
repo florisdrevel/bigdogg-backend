@@ -42,6 +42,12 @@ async def register_fcm_token(request: Request):
         raise HTTPException(status_code=400, detail="invalid platform")
 
     try:
+        supabase.table("fcm_device_tokens").delete()\
+            .eq("fcm_token", token).neq("user_id", user_id).execute()
+    except Exception as e:
+        print(f"[devices] could not release token from other accounts: {e}")
+
+    try:
         supabase.table("fcm_device_tokens").upsert({
             "user_id":     user_id,
             "fcm_token":   token,
