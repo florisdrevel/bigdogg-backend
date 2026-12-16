@@ -46,6 +46,7 @@ from urllib.parse import urlencode
 import base64
 import json as _json
 import secrets
+import time
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -307,6 +308,22 @@ async def _get_user_access_token(bigdogg_user_id: str) -> str:
 
 
 # ─── Connect / callback ────────────────────────────────────────
+LINK_STATE_TTL_SECONDS = 30 * 60
+
+
+def _link_state_expired(state: str) -> bool:
+    """States carry their issue time after the dot. States minted before
+    that format existed have none and stay valid for their single use."""
+    _, sep, issued = state.rpartition(".")
+    if not sep:
+        return False
+    try:
+        issued_at = int(issued)
+    except ValueError:
+        return True
+    return time.time() - issued_at > LINK_STATE_TTL_SECONDS
+
+
 @router.post("/connect")
 async def connect_bank(request: Request):
     """Mint a fresh TrueLayer auth URL and return it to the caller.
@@ -324,7 +341,7 @@ async def connect_bank(request: Request):
         raise HTTPException(status_code=403, detail="bank_live_not_enabled")
     _ensure_credentials_configured()
 
-    state = secrets.token_urlsafe(24)
+    state = f"{secrets.token_urlsafe(24)}.{int(time.time())}"
 
     profile_check = supabase.table("user_profiles")\
         .select("id").eq("id", bigdogg_user_id).execute()
@@ -365,6 +382,13 @@ async def banking_callback(
     if not state_lookup.data:
         return RedirectResponse(url=f"{APP_RETURN_ERR}invalid_state")
     bigdogg_user_id = state_lookup.data[0]["id"]
+    consumed = supabase.table("user_profiles")\
+        .update({"tl_link_state": None})\
+        .eq("id", bigdogg_user_id).eq("tl_link_state", state).execute()
+    if not consumed.data:
+        return RedirectResponse(url=f"{APP_RETURN_ERR}invalid_state")
+    if _link_state_expired(state):
+        return RedirectResponse(url=f"{APP_RETURN_ERR}state_expired")
 
     try:
         tokens = await _exchange_code(code)
@@ -805,6 +829,21 @@ def _hydrate_link(link_row: dict, invoices: list, expenses: list, investments: l
     }
 
 
+TX_ID_BATCH = 100
+
+
+def _existing_links_for(user_id: str, tx_ids: List[str]) -> dict:
+    links: dict = {}
+    for i in range(0, len(tx_ids), TX_ID_BATCH):
+        result = supabase.table("bank_transaction_links")\
+            .select("tx_id, link_type, linked_id, auto")\
+            .eq("user_id", user_id)\
+            .in_("tx_id", tx_ids[i:i + TX_ID_BATCH]).execute()
+        for row in (result.data or []):
+            links[row["tx_id"]] = row
+    return links
+
+
 def _persist_link(user_id: str, tx_id: str, link_type: str, linked_id: Optional[str], auto: bool) -> None:
     try:
         supabase.table("bank_transaction_links").upsert({
@@ -1058,12 +1097,7 @@ async def reconcile_user_transactions(user_id: str) -> None:
         existing_links: dict = {}
         if tx_ids:
             try:
-                links_result = supabase.table("bank_transaction_links")\
-                    .select("tx_id, link_type, linked_id, auto")\
-                    .eq("user_id", user_id)\
-                    .in_("tx_id", tx_ids).execute()
-                for row in (links_result.data or []):
-                    existing_links[row["tx_id"]] = row
+                existing_links = _existing_links_for(user_id, tx_ids)
             except Exception as e:
                 print(f"[banking] reconcile link lookup failed: {e}")
 
@@ -1159,12 +1193,7 @@ async def _enriched_transactions_for_user(
     existing_links: dict = {}
     if tx_ids:
         try:
-            links_result = supabase.table("bank_transaction_links")\
-                .select("tx_id, link_type, linked_id, auto")\
-                .eq("user_id", user_id)\
-                .in_("tx_id", tx_ids).execute()
-            for row in (links_result.data or []):
-                existing_links[row["tx_id"]] = row
+            existing_links = _existing_links_for(user_id, tx_ids)
         except Exception:
             pass
 
@@ -1564,12 +1593,7 @@ async def import_bank_statement(request: Request, file: UploadFile = File(...)):
     existing_links: dict = {}
     if tx_ids:
         try:
-            links_result = supabase.table("bank_transaction_links")\
-                .select("tx_id, link_type, linked_id, auto")\
-                .eq("user_id", user_id)\
-                .in_("tx_id", tx_ids).execute()
-            for row in (links_result.data or []):
-                existing_links[row["tx_id"]] = row
+            existing_links = _existing_links_for(user_id, tx_ids)
         except Exception as e:
             print(f"[banking] import link lookup failed: {e}")
 
