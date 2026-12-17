@@ -9,7 +9,7 @@ from app.services.ai_client import create_message
 from app.services.ai_quota import require_ai_access
 from app.services.tenant_db import require_owned_id, delete_owned, update_owned
 from app.services.depreciation import suggest_investment
-from app.services.receipts import signed_receipt_url
+from app.services.receipts import signed_receipt_url, signed_receipt_urls
 from app.services.uploads import DOCUMENT_MAX_BYTES, read_capped
 import base64
 import json
@@ -91,9 +91,11 @@ async def get_expenses(request: Request):
             .order("expense_date", desc=True)\
             .execute()
         rows = response.data or []
+        signed_urls = signed_receipt_urls(
+            [exp["receipt_url"] for exp in rows if exp.get("receipt_url")], user_id)
         for exp in rows:
             if exp.get("receipt_url"):
-                signed = signed_receipt_url(exp["receipt_url"], user_id)
+                signed = signed_urls.get(exp["receipt_url"])
                 if signed:
                     exp["receipt_url"] = signed
         return {"expenses": rows}

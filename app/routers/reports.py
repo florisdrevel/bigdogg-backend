@@ -5,7 +5,7 @@ from pydantic import BaseModel
 from app.database import supabase
 from app.routers.overview import get_quarter_dates, get_user_id
 from app.routers.pdf import TEAL, GOLD, LIGHT_GREY, MID_GREY, TEXT_SECONDARY, _markup
-from app.services.receipts import signed_receipt_url
+from app.services.receipts import signed_receipt_urls
 from starlette.concurrency import run_in_threadpool
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
@@ -310,13 +310,15 @@ async def get_quarter_detail(
     invoices = invoices_resp.data or []
     expenses = expenses_resp.data or []
 
+    signed_urls = signed_receipt_urls(
+        [exp["receipt_url"] for exp in expenses if exp.get("receipt_url")], user_id)
     for exp in expenses:
         amount_ex = float(exp.get("amount_ex_btw") or 0)
         rate = float(exp.get("btw_rate") or 0)
         exp["total_incl_btw"] = round(amount_ex * (1 + rate / 100), 2)
         exp["amount"] = round(amount_ex, 2)
         if exp.get("receipt_url"):
-            signed = signed_receipt_url(exp["receipt_url"], user_id)
+            signed = signed_urls.get(exp["receipt_url"])
             if signed:
                 exp["receipt_url"] = signed
 

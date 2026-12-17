@@ -27,7 +27,7 @@ from fastapi.responses import Response, PlainTextResponse
 from datetime import datetime, timezone, timedelta, date
 from app.database import supabase
 from app.config import settings
-from app.services.receipts import signed_receipt_url
+from app.services.receipts import signed_receipt_urls
 from starlette.concurrency import run_in_threadpool
 from app.services.rate_limit import SlidingWindowLimiter
 import resend
@@ -595,11 +595,13 @@ async def portal_expenses(token: str, request: Request, year: int | None = None)
         .gte("expense_date", y_start).lte("expense_date", y_end)\
         .order("expense_date", desc=True).execute()
     out = []
+    signed_urls = signed_receipt_urls(
+        [r["receipt_url"] for r in (rows.data or []) if r.get("receipt_url")], owner_id)
     for r in (rows.data or []):
         ex = float(r.get("amount_ex_btw") or 0)
         btw = float(r.get("btw_amount") or 0)
         if r.get("receipt_url"):
-            signed = signed_receipt_url(r["receipt_url"], owner_id)
+            signed = signed_urls.get(r["receipt_url"])
             if signed:
                 r["receipt_url"] = signed
         out.append({**r, "amount_incl_btw": round(ex + btw, 2)})

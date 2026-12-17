@@ -3,7 +3,7 @@ from app.database import supabase
 from app.routers.banking import schedule_reconcile
 from app.routers.expenses import store_receipt_file
 from app.services.depreciation import DEPRECIATION_THRESHOLD, DEFAULT_DEPRECIATION_YEARS
-from app.services.receipts import signed_receipt_url
+from app.services.receipts import signed_receipt_url, signed_receipt_urls
 from app.services.tenant_db import delete_owned, get_owned
 from datetime import date
 
@@ -41,11 +41,13 @@ async def get_investments(request: Request):
         result = supabase.table("investments").select("*").eq("user_id", user_id).order("purchase_date", desc=True).execute()
         investments = result.data or []
         current_year = date.today().year
+        signed_urls = signed_receipt_urls(
+            [inv["receipt_url"] for inv in investments if inv.get("receipt_url")], user_id)
         for inv in investments:
             inv["depreciation_schedule"] = calculate_depreciation(float(inv["amount"]), inv["purchase_date"], inv.get("depreciation_years", 5))
             inv["current_year_depreciation"] = next((s["amount"] for s in inv["depreciation_schedule"] if s["year"] == current_year), 0)
             if inv.get("receipt_url"):
-                inv["receipt_url"] = signed_receipt_url(inv["receipt_url"], user_id) or inv["receipt_url"]
+                inv["receipt_url"] = signed_urls.get(inv["receipt_url"]) or inv["receipt_url"]
         return {"investments": investments}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
