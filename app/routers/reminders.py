@@ -1,7 +1,8 @@
 from fastapi import APIRouter, HTTPException, Request
 from app.database import supabase
 from app.config import settings
-from app.services.cron_auth import require_cron_secret
+from app.services.cron_auth import require_cron_secret, single_run
+from starlette.concurrency import run_in_threadpool
 from datetime import datetime, timezone, timedelta
 import resend
 
@@ -172,6 +173,7 @@ def _upsert_reminder(invoice_id: str, new_count: int) -> None:
 
 
 @router.post("/cron/payment-reminders")
+@single_run("payment-reminders")
 async def payment_reminders_cron(request: Request):
     """
     Daily cron — internal nudges to the ZZP'er for unpaid invoices.
@@ -228,7 +230,7 @@ async def payment_reminders_cron(request: Request):
                 if count != 0:
                     continue  # already nudged for this invoice
                 try:
-                    if _notify_for_invoice(inv, days_overdue=14):
+                    if await run_in_threadpool(_notify_for_invoice, inv, days_overdue=14):
                         _upsert_reminder(inv["id"], new_count=1)
                         sent_14 += 1
                 except Exception as e:
@@ -259,7 +261,7 @@ async def payment_reminders_cron(request: Request):
                 if existing30_map.get(inv["id"], 0) != 1:
                     continue  # only nudge when 14-day already sent and 30-day not yet
                 try:
-                    if _notify_for_invoice(inv, days_overdue=30):
+                    if await run_in_threadpool(_notify_for_invoice, inv, days_overdue=30):
                         _upsert_reminder(inv["id"], new_count=2)
                         sent_30 += 1
                 except Exception as e:

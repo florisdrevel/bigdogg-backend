@@ -8,6 +8,7 @@ from app.database import supabase, new_auth_client
 from app.routers.notifications import create_notification, user_language
 from supabase import AuthApiError, AuthRetryableError
 from app.services.rate_limit import SlidingWindowLimiter, client_ip
+from starlette.concurrency import run_in_threadpool
 from datetime import datetime, timezone
 import hashlib
 import html
@@ -232,7 +233,7 @@ def _record_login_and_maybe_notify(
                 "last_ip":     ip,
             }).execute()
             print(f"[auth/devices] NEW device for {email} fp={fingerprint[:8]}… → sending email")
-            _send_new_device_email(email, user_agent, ip)
+            _run_in_background(_send_new_device_email, email, user_agent, ip)
             _run_in_background(_send_new_device_push, user_id, user_agent, ip)
     except Exception as e:
         # Common causes: missing migration or missing RLS policy. The
@@ -497,7 +498,7 @@ async def change_password(data: ChangePasswordRequest, request: Request):
         try:
             email = user_email
             if email:
-                resend.Emails.send({
+                await run_in_threadpool(resend.Emails.send, {
                     "from": "BigDogg <info@bigdogg.nl>",
                     "to": [email],
                     "subject": "Je wachtwoord is gewijzigd",
@@ -619,7 +620,7 @@ async def delete_account(data: DeleteAccountRequest, request: Request):
             if sub_result.data:
                 stripe_sub_id = sub_result.data[0].get("stripe_subscription_id")
                 if stripe_sub_id:
-                    stripe.Subscription.cancel(stripe_sub_id)
+                    await run_in_threadpool(stripe.Subscription.cancel, stripe_sub_id)
         except Exception as e:
             print(f"[delete-account] Stripe cancellation failed for {user_id} (non-fatal): {e}")
 
@@ -664,7 +665,7 @@ async def delete_account(data: DeleteAccountRequest, request: Request):
         # 6. Send goodbye email (non-fatal)
         try:
             if user_email:
-                resend.Emails.send({
+                await run_in_threadpool(resend.Emails.send, {
                     "from": "BigDogg <info@bigdogg.nl>",
                     "to": [user_email],
                     "subject": "Je BigDogg account is verwijderd",

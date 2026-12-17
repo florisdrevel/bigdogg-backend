@@ -7,6 +7,8 @@ from app.services.invoice_font import invoice_fonts
 from app.config import settings
 from app.services.tokens import is_expired
 from app.services.tenant_db import require_owned_id
+from app.services.logo_cache import fetch_logo_bytes
+from starlette.concurrency import run_in_threadpool
 from datetime import date, timedelta, datetime, timezone
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
@@ -17,7 +19,6 @@ from reportlab.platypus import (
 )
 from reportlab.lib.enums import TA_CENTER
 import io
-import urllib.request
 import resend
 from xml.sax.saxutils import escape as xml_escape
 
@@ -440,7 +441,7 @@ async def quote_pdf(quote_id: str, request: Request, token: str = Query(None)):
         "company_name": quote.get("client_company", ""),
     }
 
-    pdf_bytes = _generate_quote_pdf(quote, lines, profile, client, sender_email)
+    pdf_bytes = await run_in_threadpool(_generate_quote_pdf, quote, lines, profile, client, sender_email)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
@@ -503,9 +504,7 @@ def _generate_quote_pdf(quote, lines, profile, client, sender_email=""):
     if logo_url:
         try:
             from reportlab.platypus import Image as RLImage
-            req = urllib.request.Request(logo_url, headers={'User-Agent': 'Mozilla/5.0'})
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                logo_bytes = resp.read()
+            logo_bytes = fetch_logo_bytes(logo_url)
             import io as _io
             logo_img = RLImage(_io.BytesIO(logo_bytes), width=40*mm, height=40*mm)
             logo_img.hAlign = 'LEFT'
@@ -878,7 +877,7 @@ async def public_quote_accept(token: str):
         })\
         .eq("id", quote["id"]).execute()
     quote["status"] = "accepted"
-    _notify_freelancer(quote, "accepted")
+    await run_in_threadpool(_notify_freelancer, quote, "accepted")
     from app.routers.notifications import create_notification
     create_notification(
         user_id=quote.get("user_id"),
@@ -904,7 +903,7 @@ async def public_quote_decline(token: str):
         })\
         .eq("id", quote["id"]).execute()
     quote["status"] = "declined"
-    _notify_freelancer(quote, "declined")
+    await run_in_threadpool(_notify_freelancer, quote, "declined")
     from app.routers.notifications import create_notification
     create_notification(
         user_id=quote.get("user_id"),

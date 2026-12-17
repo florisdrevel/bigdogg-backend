@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Body, Request
 from app.config import settings
 from app.services.rate_limit import SlidingWindowLimiter, client_ip
+from starlette.concurrency import run_in_threadpool
 import os
 import resend
 import html
@@ -79,7 +80,8 @@ async def submit_support(request: Request, payload: dict = Body(...)):
 
     recipients = _support_recipients()
     try:
-        result = resend.Emails.send(
+        result = await run_in_threadpool(
+            resend.Emails.send,
             {
                 "from": "BigDogg Support <info@bigdogg.nl>",
                 "to": recipients,

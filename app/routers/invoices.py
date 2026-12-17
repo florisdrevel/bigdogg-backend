@@ -8,6 +8,8 @@ from app.routers.subscription import require_active_access
 from app.services.rate_limit import SlidingWindowLimiter
 from app.services.tenant_db import require_owned_id
 from app.services.invoice_paid import mark_paid_and_notify
+from app.services.keyed_lock import keyed_lock
+from starlette.concurrency import run_in_threadpool
 from datetime import date, timedelta
 import resend
 
@@ -303,6 +305,11 @@ async def send_reminder(invoice_id: str, request: Request):
     user_id = get_user_id(request)
     require_active_access(user_id)
     _reminder_limiter.check(f"reminder:{user_id}")
+    async with keyed_lock(f"invoice-reminder:{user_id}:{invoice_id}"):
+        return await _send_reminder(invoice_id, user_id)
+
+
+async def _send_reminder(invoice_id: str, user_id: str):
     try:
         invoice_result = supabase.table("invoices")\
             .select("*, clients(*)")\
@@ -364,7 +371,7 @@ Dit bericht is verzonden via BigDogg · bigdogg.nl
 """
 
         if client_email and settings.resend_api_key:
-            resend.Emails.send({
+            await run_in_threadpool(resend.Emails.send, {
                 "from": f"{sender_name} <info@bigdogg.nl>",
                 "to": [client_email],
                 "subject": subject,

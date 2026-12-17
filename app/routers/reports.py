@@ -6,6 +6,7 @@ from app.database import supabase
 from app.routers.overview import get_quarter_dates, get_user_id
 from app.routers.pdf import TEAL, GOLD, LIGHT_GREY, MID_GREY, TEXT_SECONDARY, _markup
 from app.services.receipts import signed_receipt_url
+from starlette.concurrency import run_in_threadpool
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
@@ -261,7 +262,7 @@ async def download_btw_report(
     profile = get_profile(user_id)
 
     try:
-        pdf_bytes = _generate_btw_pdf(profile, financials, year, quarter)
+        pdf_bytes = await run_in_threadpool(_generate_btw_pdf, profile, financials, year, quarter)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"PDF generation failed: {e}")
 

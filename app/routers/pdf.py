@@ -3,6 +3,8 @@ from fastapi.responses import Response
 from app.database import supabase
 from app.services.invoice_font import invoice_fonts
 from app.services.download_token import resolve_download_identity
+from app.services.logo_cache import fetch_logo_bytes
+from starlette.concurrency import run_in_threadpool
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
@@ -10,7 +12,6 @@ from reportlab.lib import colors
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable
 from reportlab.lib.enums import TA_CENTER
 import io
-import urllib.request
 from xml.sax.saxutils import escape as xml_escape
 
 
@@ -78,7 +79,7 @@ async def generate_invoice_pdf(invoice_id: str, request: Request, token: str = Q
             "company_name": invoice.get("client_company", ""),
         }
 
-        pdf_bytes = _generate_pdf(invoice, lines, profile, client, sender_email)
+        pdf_bytes = await run_in_threadpool(_generate_pdf, invoice, lines, profile, client, sender_email)
 
         return Response(
             content=pdf_bytes,
@@ -139,9 +140,7 @@ def _generate_pdf(invoice, lines, profile, client, sender_email=''):
     if logo_url:
         try:
             from reportlab.platypus import Image as RLImage
-            req = urllib.request.Request(logo_url, headers={'User-Agent': 'Mozilla/5.0'})
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                logo_bytes = resp.read()
+            logo_bytes = fetch_logo_bytes(logo_url)
             import io as _io
             logo_img = RLImage(_io.BytesIO(logo_bytes), width=40*mm, height=40*mm)
             logo_img.hAlign = 'LEFT' 

@@ -4,6 +4,7 @@ from typing import Optional
 from app.database import supabase
 from app.services.invoice_font import normalize_invoice_font, is_missing_column_error, INVOICE_FONTS
 from app.services.uploads import LOGO_MAX_BYTES, logo_type, read_capped
+from app.services.logo_cache import forget_user_logos
 
 router = APIRouter()
 
@@ -150,6 +151,7 @@ async def upload_logo(request: Request, file: UploadFile = File(...)):
     try:
         _ensure_logo_bucket()
         path = f"{user_id}/logo.{ext}"
+        forget_user_logos(user_id)
         # Remove old logo if exists
         try:
             supabase.storage.from_("logos").remove([path])
@@ -159,6 +161,7 @@ async def upload_logo(request: Request, file: UploadFile = File(...)):
             path, file_bytes,
             file_options={"content-type": content_type, "upsert": "true"}
         )
+        forget_user_logos(user_id)
         public_url = supabase.storage.from_("logos").get_public_url(path)
         # Save to profile
         existing = supabase.table("user_profiles").select("id").eq("id", user_id).execute()
@@ -176,6 +179,7 @@ async def remove_logo(request: Request):
     user_id = get_user_id(request)
     try:
         supabase.table("user_profiles").update({"logo_url": None}).eq("id", user_id).execute()
+        forget_user_logos(user_id)
         return {"success": True, "logo_url": None}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))

@@ -1,10 +1,11 @@
 from fastapi import APIRouter, HTTPException, Request
-from app.services.cron_auth import require_cron_secret
+from app.services.cron_auth import require_cron_secret, single_run
 from pydantic import BaseModel
 from typing import Optional
 from app.database import supabase
 from app.config import settings
 from app.routers.payments import _claim_event
+from starlette.concurrency import run_in_threadpool
 from datetime import datetime, timezone, timedelta, date
 import stripe
 import json
@@ -517,7 +518,7 @@ async def create_checkout(request: Request, data: CheckoutRequest = None):
         old_sub_id = existing.data[0].get("stripe_subscription_id")
         if old_sub_id:
             try:
-                stripe.Subscription.delete(old_sub_id, prorate=True)
+                await run_in_threadpool(stripe.Subscription.delete, old_sub_id, prorate=True)
                 print(
                     f"Cancelled existing Stripe subscription {old_sub_id} "
                     f"for {user_id} before creating new {plan} sub"
@@ -558,7 +559,7 @@ async def create_checkout(request: Request, data: CheckoutRequest = None):
         if email:
             session_params["customer_email"] = email
 
-        session = stripe.checkout.Session.create(**session_params)
+        session = await run_in_threadpool(stripe.checkout.Session.create, **session_params)
         return {
             "plan": plan,
             "checkout_url": session.url,
@@ -605,7 +606,8 @@ async def create_portal_session(request: Request):
             "plan": plan,
         }
     try:
-        portal = stripe.billing_portal.Session.create(
+        portal = await run_in_threadpool(
+            stripe.billing_portal.Session.create,
             customer=customer_id,
             return_url=f"{APP_URL}/#/dashboard",
         )
@@ -765,7 +767,8 @@ async def cancel_subscription(request: Request, data: CancelRequest):
                 credit_cents = PRICE_MONTHLY * RETENTION_OFFER_MONTHS
                 if stripe_cust_id:
                     try:
-                        txn = stripe.Customer.create_balance_transaction(
+                        txn = await run_in_threadpool(
+                            stripe.Customer.create_balance_transaction,
                             stripe_cust_id,
                             amount=-credit_cents,
                             currency=PRICE_CURRENCY,
@@ -826,8 +829,8 @@ async def cancel_subscription(request: Request, data: CancelRequest):
     access_until_iso = None
     if stripe_sub_id:
         try:
-            updated = stripe.Subscription.modify(
-                stripe_sub_id, cancel_at_period_end=True
+            updated = await run_in_threadpool(
+                stripe.Subscription.modify, stripe_sub_id, cancel_at_period_end=True
             )
             # Stripe returns the period end as a unix timestamp.
             ts = getattr(updated, "current_period_end", None)
@@ -887,7 +890,7 @@ async def reactivate_subscription(request: Request):
             detail="No Stripe subscription to reactivate",
         )
     try:
-        stripe.Subscription.modify(stripe_sub_id, cancel_at_period_end=False)
+        await run_in_threadpool(stripe.Subscription.modify, stripe_sub_id, cancel_at_period_end=False)
     except stripe.error.StripeError as e:
         raise HTTPException(status_code=500, detail=f"Stripe error: {e}")
 
@@ -903,7 +906,7 @@ async def reactivate_subscription(request: Request):
     # Welcome-back email — fire and forget so a Resend hiccup never
     # blocks the actual reactivation.
     try:
-        _send_welcome_back_email(user_id, sub.get("plan"))
+        await run_in_threadpool(_send_welcome_back_email, user_id, sub.get("plan"))
     except Exception as e:
         print(f"Welcome-back email error (non-fatal): {e}")
 
@@ -974,6 +977,7 @@ def _send_welcome_back_email(user_id: str, plan: Optional[str]) -> None:
 
 
 @router.post("/cron/cancellation-reminders")
+@single_run("cancellation-reminders")
 async def send_cancellation_reminders(request: Request):
     """Daily cron — emails users 7 days before their cancelled
     subscription's access window ends. Targets users whose latest
@@ -1038,7 +1042,7 @@ async def send_cancellation_reminders(request: Request):
                     or email.split("@")[0]
                 )
                 end_date_label = ends_at.strftime("%d-%m-%Y")
-                _send_cancellation_reminder_email(email, name, end_date_label)
+                await run_in_threadpool(_send_cancellation_reminder_email, email, name, end_date_label)
                 sent += 1
             except Exception as e:
                 errors += 1
@@ -1335,6 +1339,7 @@ def _send_trial_expiry_email(email: str, name: str, days_left: int) -> None:
 
 
 @router.post("/cron/trial-expiry")
+@single_run("trial-expiry")
 async def send_trial_expiry_notifications(request: Request):
     """Daily cron — emails trial users at 7 days and 3 days remaining.
 
@@ -1400,7 +1405,7 @@ async def send_trial_expiry_notifications(request: Request):
                     or email.split("@")[0]
                 )
 
-                _send_trial_expiry_email(email, name, days_left)
+                await run_in_threadpool(_send_trial_expiry_email, email, name, days_left)
 
                 # Record the send so we don't double-fire on rerun.
                 try:
@@ -1574,6 +1579,7 @@ def _send_btw_reminder_email(
 
 
 @router.post("/cron/btw-reminders")
+@single_run("btw-reminders")
 async def send_btw_reminders(request: Request):
     """
     Daily cron — sends a BTW deadline reminder 7 days before each quarterly
@@ -1647,7 +1653,7 @@ async def send_btw_reminders(request: Request):
                 if language not in ("nl", "en"):
                     language = "nl"
 
-                _send_btw_reminder_email(email, name, quarter, deadline_date, language)
+                await run_in_threadpool(_send_btw_reminder_email, email, name, quarter, deadline_date, language)
                 sent += 1
                 print(f"BTW reminder sent to {email} ({language}, {quarter})")
             except Exception as e:

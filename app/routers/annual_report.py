@@ -6,7 +6,7 @@ from app.routers.pdf import TEAL, GOLD, LIGHT_GREY, MID_GREY, TEXT_SECONDARY, _m
 from app.routers.subscription import require_active_paid
 from app.services.ai_client import create_message
 from app.services.ai_quota import require_ai_quota
-from app.services.cron_auth import require_cron_secret
+from app.services.cron_auth import require_cron_secret, single_run
 from app.constants.tax_rates import (
     estimate_income_tax_reserve,
     zelfstandigenaftrek_for_year,
@@ -15,6 +15,7 @@ from app.constants.tax_rates import (
 )
 from app.routers.trips import year_km_total
 from app.services.depreciation import annual_depreciation
+from starlette.concurrency import run_in_threadpool
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
@@ -758,7 +759,7 @@ async def download_annual_report(
         )
     except Exception:
         tax_tips = fallback_tips
-    pdf_bytes = _generate_annual_pdf(data_current, data_prev, profile, tax_tips, lang)
+    pdf_bytes = await run_in_threadpool(_generate_annual_pdf, data_current, data_prev, profile, tax_tips, lang)
 
     filename = f"Annual-Report-{year}.pdf" if lang == 'en' else f"Jaarrapport-{year}.pdf"
 
@@ -769,6 +770,7 @@ async def download_annual_report(
     )
 
 @router.post("/cron/annual")
+@single_run("annual")
 async def send_annual_reports(request: Request):
     require_cron_secret(request)
 
@@ -792,10 +794,10 @@ async def send_annual_reports(request: Request):
             tax_tips = await get_ai_tax_tips(
                 data_current, data_prev, profile, 'nl', user_id,
             )
-            pdf_bytes = _generate_annual_pdf(data_current, data_prev, profile, tax_tips, 'nl')
+            pdf_bytes = await run_in_threadpool(_generate_annual_pdf, data_current, data_prev, profile, tax_tips, 'nl')
             pdf_b64 = base64.b64encode(pdf_bytes).decode('utf-8')
 
-            resend.Emails.send({
+            await run_in_threadpool(resend.Emails.send, {
                 "from": "BigDogg <info@bigdogg.nl>",
                 "to": [email],
                 "subject": f"Je jaarrapport {year} staat klaar — met persoonlijke belastingtips",

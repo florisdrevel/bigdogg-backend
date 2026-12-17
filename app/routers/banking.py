@@ -49,6 +49,7 @@ import secrets
 import time
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
+from starlette.concurrency import run_in_threadpool
 
 from app.database import supabase
 from app.config import settings
@@ -1880,7 +1881,7 @@ async def banking_report(
     except Exception:
         pass
 
-    pdf = _build_report_pdf(rows, totals, matched_only, profile, lang)
+    pdf = await run_in_threadpool(_build_report_pdf, rows, totals, matched_only, profile, lang)
     if lang == "en":
         fname = "bigdogg-transactions-matched.pdf" if matched_only else "bigdogg-transactions.pdf"
     else:

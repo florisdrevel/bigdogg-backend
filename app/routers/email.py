@@ -6,6 +6,7 @@ from app.routers.quotes import _generate_quote_pdf
 from datetime import datetime, timezone
 from app.services.tokens import expiry_in_days, QUOTE_SHARE_TTL_DAYS
 from app.services.rate_limit import SlidingWindowLimiter
+from starlette.concurrency import run_in_threadpool
 import resend
 import base64
 
@@ -196,7 +197,7 @@ async def send_invoice_email(invoice_id: str, request: Request):
                 status_code=400, detail="Client has no email address"
             )
 
-        pdf_bytes = _generate_pdf(invoice, lines, profile, client, sender_email)
+        pdf_bytes = await run_in_threadpool(_generate_pdf, invoice, lines, profile, client, sender_email)
         pdf_base64 = base64.b64encode(pdf_bytes).decode('utf-8')
 
         sender_name = (
@@ -272,7 +273,7 @@ async def send_invoice_email(invoice_id: str, request: Request):
             custom_message=custom_message,
         )
 
-        resend.Emails.send({
+        await run_in_threadpool(resend.Emails.send, {
             "from": f"{sender_name} <info@bigdogg.nl>",
             "to": [client_email],
             "subject": subject,
@@ -348,7 +349,7 @@ async def send_quote_email(quote_id: str, request: Request):
                 status_code=400, detail="Client has no email address"
             )
 
-        pdf_bytes = _generate_quote_pdf(quote, lines, profile, client, sender_email)
+        pdf_bytes = await run_in_threadpool(_generate_quote_pdf, quote, lines, profile, client, sender_email)
         pdf_base64 = base64.b64encode(pdf_bytes).decode('utf-8')
 
         sender_name = profile.get('business_name') or profile.get('full_name') or 'BigDogg'
@@ -458,7 +459,7 @@ Dit bericht is verzonden via BigDogg · bigdogg.nl
 </body>
 </html>"""
 
-        resend.Emails.send({
+        await run_in_threadpool(resend.Emails.send, {
             "from": f"{sender_name} <info@bigdogg.nl>",
             "to": [client_email],
             "subject": subject,

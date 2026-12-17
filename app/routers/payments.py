@@ -3,6 +3,8 @@ from fastapi import APIRouter, HTTPException, Request
 from app.database import supabase
 from app.config import settings
 from app.services.invoice_paid import notify_invoice_paid, transition_to_paid
+from app.services.keyed_lock import keyed_lock
+from starlette.concurrency import run_in_threadpool
 import stripe
 import json
 import resend
@@ -221,13 +223,19 @@ def _claim_event(event_id: str, event_type: str) -> bool:
 @router.post("/connect")
 async def create_connect_link(request: Request):
     user_id = get_user_id(request)
+    async with keyed_lock(f"stripe-connect:{user_id}"):
+        return await _create_connect_link(user_id)
+
+
+async def _create_connect_link(user_id: str):
     profile = get_profile(user_id)
 
     try:
         account_id = profile.get("stripe_connect_account_id")
 
         if not account_id:
-            account = stripe.Account.create(
+            account = await run_in_threadpool(
+                stripe.Account.create,
                 type="express",
                 country="NL",
                 capabilities={
@@ -243,7 +251,8 @@ async def create_connect_link(request: Request):
             else:
                 supabase.table("user_profiles").insert({"id": user_id, "stripe_connect_account_id": account_id}).execute()
 
-        link = stripe.AccountLink.create(
+        link = await run_in_threadpool(
+            stripe.AccountLink.create,
             account=account_id,
             refresh_url=f"{APP_URL}/dashboard?stripe=refresh",
             return_url=f"{APP_URL}/dashboard?stripe=success",
@@ -266,7 +275,7 @@ async def get_connect_dashboard_link(request: Request):
         raise HTTPException(status_code=400, detail="No Stripe account connected")
 
     try:
-        login_link = stripe.Account.create_login_link(account_id)
+        login_link = await run_in_threadpool(stripe.Account.create_login_link, account_id)
         return {"url": login_link.url}
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -282,7 +291,7 @@ async def get_connect_status(request: Request):
         return {"connected": False, "enabled": False}
 
     try:
-        account = stripe.Account.retrieve(account_id)
+        account = await run_in_threadpool(stripe.Account.retrieve, account_id)
         enabled = account.charges_enabled and account.payouts_enabled
         supabase.table("user_profiles")\
             .update({"stripe_connect_enabled": enabled})\
@@ -302,6 +311,11 @@ async def get_connect_status(request: Request):
 @router.post("/invoice/{invoice_id}/payment-link")
 async def create_payment_link(invoice_id: str, request: Request):
     user_id = get_user_id(request)
+    async with keyed_lock(f"payment-link:{user_id}"):
+        return await _create_payment_link(invoice_id, user_id)
+
+
+async def _create_payment_link(invoice_id: str, user_id: str):
     profile = get_profile(user_id)
 
     account_id = profile.get("stripe_connect_account_id")
@@ -310,7 +324,7 @@ async def create_payment_link(invoice_id: str, request: Request):
 
     if not profile.get("stripe_connect_enabled"):
         try:
-            account = stripe.Account.retrieve(account_id)
+            account = await run_in_threadpool(stripe.Account.retrieve, account_id)
             if not account.charges_enabled:
                 raise HTTPException(
                     status_code=400,
@@ -344,19 +358,22 @@ async def create_payment_link(invoice_id: str, request: Request):
         invoice_number = invoice["invoice_number"]
         business_name = profile.get("business_name") or profile.get("full_name") or "BigDogg"
 
-        product = stripe.Product.create(
+        product = await run_in_threadpool(
+            stripe.Product.create,
             name=f"Factuur {invoice_number} — {business_name}",
             stripe_account=account_id,
         )
 
-        price = stripe.Price.create(
+        price = await run_in_threadpool(
+            stripe.Price.create,
             product=product.id,
             unit_amount=total_cents,
             currency="eur",
             stripe_account=account_id,
         )
 
-        payment_link = stripe.PaymentLink.create(
+        payment_link = await run_in_threadpool(
+            stripe.PaymentLink.create,
             line_items=[{"price": price.id, "quantity": 1}],
             metadata={
                 "invoice_id": invoice_id,

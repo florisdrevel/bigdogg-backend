@@ -28,6 +28,7 @@ from datetime import datetime, timezone, timedelta, date
 from app.database import supabase
 from app.config import settings
 from app.services.receipts import signed_receipt_url
+from starlette.concurrency import run_in_threadpool
 from app.services.rate_limit import SlidingWindowLimiter
 import resend
 import csv
@@ -243,7 +244,7 @@ async def invite_accountant(request: Request):
                 f"Er is geen account nodig — open de link en je zit erin.\n\n"
                 f"---\nDit bericht is verzonden via BigDogg · bigdogg.nl\n"
             )
-            resend.Emails.send({
+            await run_in_threadpool(resend.Emails.send, {
                 "from": "BigDogg <info@bigdogg.nl>",
                 "to":   [email],
                 "subject": subject,
@@ -1267,8 +1268,8 @@ async def portal_annual_report_pdf(
     except Exception:
         tax_tips = fallback_tips
 
-    pdf_bytes = _generate_annual_pdf(
-        data_current, data_prev, profile, tax_tips, lang,
+    pdf_bytes = await run_in_threadpool(
+        _generate_annual_pdf, data_current, data_prev, profile, tax_tips, lang,
     )
 
     # Filename: BigDogg_Jaarrapport_<KvK or business slug>_<year>.pdf
@@ -1329,7 +1330,7 @@ async def portal_invoice_pdf(token: str, invoice_id: str, request: Request):
     except Exception:
         pass
 
-    pdf_bytes = _generate_pdf(invoice, lines, profile, client, sender_email)
+    pdf_bytes = await run_in_threadpool(_generate_pdf, invoice, lines, profile, client, sender_email)
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
