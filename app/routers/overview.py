@@ -32,6 +32,34 @@ def get_quarter_dates(year: int, quarter: int):
     return f"{year}-{start}", f"{year}-{end}"
 
 
+def year_rows_by_quarter(user_id: str, year: int, invoice_cols: str, expense_cols: str):
+    """Non-draft invoices and all expenses of `year` in one query each,
+    split into quarters with the same inclusive bounds the per-quarter
+    queries used."""
+    year_start, year_end = f"{year}-01-01", f"{year}-12-31"
+    invoices = supabase.table("invoices")\
+        .select(f"{invoice_cols}, invoice_date")\
+        .eq("user_id", user_id)\
+        .gte("invoice_date", year_start)\
+        .lte("invoice_date", year_end)\
+        .neq("status", "draft")\
+        .execute().data
+    expenses = supabase.table("expenses")\
+        .select(f"{expense_cols}, expense_date")\
+        .eq("user_id", user_id)\
+        .gte("expense_date", year_start)\
+        .lte("expense_date", year_end)\
+        .execute().data
+    quarters = []
+    for q in range(1, 5):
+        start_date, end_date = get_quarter_dates(year, q)
+        quarters.append((
+            [i for i in invoices if start_date <= (i.get("invoice_date") or "") <= end_date],
+            [e for e in expenses if start_date <= (e.get("expense_date") or "") <= end_date],
+        ))
+    return invoices, expenses, quarters
+
+
 @router.get("/quarterly")
 async def get_quarterly_overview(request: Request, year: int = None, quarter: int = None):
     user_id = get_user_id(request)
@@ -100,29 +128,17 @@ async def get_annual_overview(request: Request, year: int = None):
     if year is None:
         year = today.year - 1 if today.month < 3 else today.year
 
+    _, _, rows_by_quarter = year_rows_by_quarter(
+        user_id, year,
+        "subtotal_ex_btw, btw_amount, total_incl_btw, status",
+        "amount_ex_btw, btw_amount",
+    )
     quarters = []
-    for q in range(1, 5):
-        start_date, end_date = get_quarter_dates(year, q)
-
-        invoices = supabase.table("invoices")\
-            .select("subtotal_ex_btw, btw_amount, total_incl_btw, status")\
-            .eq("user_id", user_id)\
-            .gte("invoice_date", start_date)\
-            .lte("invoice_date", end_date)\
-            .neq("status", "draft")\
-            .execute()
-
-        expenses = supabase.table("expenses")\
-            .select("amount_ex_btw, btw_amount")\
-            .eq("user_id", user_id)\
-            .gte("expense_date", start_date)\
-            .lte("expense_date", end_date)\
-            .execute()
-
-        revenue_ex_btw = sum(float(i.get("subtotal_ex_btw") or 0) for i in invoices.data)
-        revenue_btw = sum(float(i.get("btw_amount") or 0) for i in invoices.data)
-        expenses_ex_btw = sum(float(e.get("amount_ex_btw") or 0) for e in expenses.data)
-        expenses_btw = sum(float(e.get("btw_amount") or 0) for e in expenses.data)
+    for q, (invoices, expenses) in enumerate(rows_by_quarter, start=1):
+        revenue_ex_btw = sum(float(i.get("subtotal_ex_btw") or 0) for i in invoices)
+        revenue_btw = sum(float(i.get("btw_amount") or 0) for i in invoices)
+        expenses_ex_btw = sum(float(e.get("amount_ex_btw") or 0) for e in expenses)
+        expenses_btw = sum(float(e.get("btw_amount") or 0) for e in expenses)
 
         quarters.append({
             "quarter": q,

@@ -5,6 +5,7 @@ from app.services.tenant_db import require_owned_id
 router = APIRouter()
 
 HOURS_PER_DAY = 9.0
+IN_FILTER_CHUNK = 100
 
 
 def get_user_id(request: Request) -> str:
@@ -56,6 +57,61 @@ def _calc_invoice_hours_for_project(project_id: str, user_id: str) -> float:
         return 0.0
 
 
+def _chunks(values: list, size: int = IN_FILTER_CHUNK):
+    for i in range(0, len(values), size):
+        yield values[i:i + size]
+
+
+def _rows_by_project(table: str, columns: str, user_id: str, project_ids: list,
+                     exclude_drafts: bool = False) -> dict:
+    grouped: dict = {pid: [] for pid in project_ids}
+    for chunk in _chunks(project_ids):
+        query = supabase.table(table).select(columns)\
+            .eq("user_id", user_id)\
+            .in_("project_id", chunk)
+        if exclude_drafts:
+            query = query.neq("status", "draft")
+        for row in (query.execute().data or []):
+            if row.get("project_id") in grouped:
+                grouped[row["project_id"]].append(row)
+    return grouped
+
+
+def _invoice_hours_by_project(invoices_by_project: dict, user_id: str) -> dict:
+    """Same result as _calc_invoice_hours_for_project per project, from one
+    invoice_lines lookup. Falls back to the per-project helper if that
+    lookup fails, so a failure stays scoped the way it was."""
+    project_of = {
+        inv["id"]: pid
+        for pid, invoices in invoices_by_project.items()
+        for inv in invoices
+    }
+    totals = {pid: 0.0 for pid in invoices_by_project}
+    try:
+        for chunk in _chunks(list(project_of)):
+            lines = supabase.table("invoice_lines")\
+                .select("invoice_id, quantity, unit")\
+                .in_("invoice_id", chunk)\
+                .execute()
+            for line in (lines.data or []):
+                pid = project_of.get(line.get("invoice_id"))
+                if pid is None:
+                    continue
+                unit = (line.get("unit") or "fixed").lower()
+                qty = float(line.get("quantity", 0) or 0)
+                if unit == "day":
+                    totals[pid] += qty * HOURS_PER_DAY
+                elif unit == "hour":
+                    totals[pid] += qty
+    except Exception as e:
+        print(f"Batched invoice hours failed, computing per project: {e}")
+        return {
+            pid: _calc_invoice_hours_for_project(pid, user_id) if invoices else 0.0
+            for pid, invoices in invoices_by_project.items()
+        }
+    return {pid: round(total, 2) for pid, total in totals.items()}
+
+
 @router.get("/")
 async def get_projects(request: Request):
     user_id = get_user_id(request)
@@ -65,35 +121,31 @@ async def get_projects(request: Request):
             .order("created_at", desc=True)\
             .execute()
         projects = result.data or []
+        project_ids = list(dict.fromkeys(p["id"] for p in projects))
+
+        invoices_by_project = _rows_by_project(
+            "invoices", "id, project_id, subtotal_ex_btw, status", user_id, project_ids,
+            exclude_drafts=True)
+        expenses_by_project = _rows_by_project(
+            "expenses", "project_id, amount_ex_btw", user_id, project_ids)
+        hours_by_project = _rows_by_project(
+            "hours", "project_id, hours", user_id, project_ids)
+        invoice_hours_by_project = _invoice_hours_by_project(invoices_by_project, user_id)
 
         for proj in projects:
             pid = proj["id"]
 
-            inv = supabase.table("invoices")\
-                .select("subtotal_ex_btw, status")\
-                .eq("user_id", user_id)\
-                .eq("project_id", pid)\
-                .neq("status", "draft")\
-                .execute()
-            proj["invoice_count"] = len(inv.data or [])
-            proj["total_revenue"] = round(sum(float(i["subtotal_ex_btw"] or 0) for i in (inv.data or [])), 2)
+            inv = invoices_by_project[pid]
+            proj["invoice_count"] = len(inv)
+            proj["total_revenue"] = round(sum(float(i["subtotal_ex_btw"] or 0) for i in inv), 2)
 
-            exp = supabase.table("expenses")\
-                .select("amount_ex_btw")\
-                .eq("user_id", user_id)\
-                .eq("project_id", pid)\
-                .execute()
-            proj["expense_count"] = len(exp.data or [])
-            proj["total_expenses"] = round(sum(float(e["amount_ex_btw"] or 0) for e in (exp.data or [])), 2)
+            exp = expenses_by_project[pid]
+            proj["expense_count"] = len(exp)
+            proj["total_expenses"] = round(sum(float(e["amount_ex_btw"] or 0) for e in exp), 2)
             proj["profit"] = round(proj["total_revenue"] - proj["total_expenses"], 2)
 
-            hrs = supabase.table("hours")\
-                .select("hours")\
-                .eq("user_id", user_id)\
-                .eq("project_id", pid)\
-                .execute()
-            manual_hours = round(sum(float(h["hours"]) for h in (hrs.data or [])), 2)
-            invoice_hours = _calc_invoice_hours_for_project(pid, user_id)
+            manual_hours = round(sum(float(h["hours"]) for h in hours_by_project[pid]), 2)
+            invoice_hours = invoice_hours_by_project[pid]
 
             proj["total_hours"] = round(manual_hours + invoice_hours, 2)
             proj["manual_hours"] = manual_hours

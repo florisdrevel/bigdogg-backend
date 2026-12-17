@@ -14,6 +14,7 @@ from app.constants.tax_rates import (
     URENCRITERIUM_HOURS,
 )
 from app.routers.trips import year_km_total
+from app.routers.overview import year_rows_by_quarter
 from app.services.depreciation import annual_depreciation
 from starlette.concurrency import run_in_threadpool
 from reportlab.lib.pagesizes import A4
@@ -46,36 +47,17 @@ def get_user_id(request: Request) -> str:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 def get_year_data(user_id: str, year: int):
+    year_invoices, year_expenses, rows_by_quarter = year_rows_by_quarter(
+        user_id, year,
+        "id, subtotal_ex_btw, btw_amount, total_incl_btw, status",
+        "amount_ex_btw, btw_amount, category",
+    )
     quarters = []
-    for q in range(1, 5):
-        if q == 1:
-            start, end = f"{year}-01-01", f"{year}-03-31"
-        elif q == 2:
-            start, end = f"{year}-04-01", f"{year}-06-30"
-        elif q == 3:
-            start, end = f"{year}-07-01", f"{year}-09-30"
-        else:
-            start, end = f"{year}-10-01", f"{year}-12-31"
-
-        invoices = supabase.table("invoices")\
-            .select("subtotal_ex_btw, btw_amount, total_incl_btw, status")\
-            .eq("user_id", user_id)\
-            .gte("invoice_date", start)\
-            .lte("invoice_date", end)\
-            .neq("status", "draft")\
-            .execute()
-
-        expenses = supabase.table("expenses")\
-            .select("amount_ex_btw, btw_amount, category")\
-            .eq("user_id", user_id)\
-            .gte("expense_date", start)\
-            .lte("expense_date", end)\
-            .execute()
-
-        rev_ex = round(sum(float(i["subtotal_ex_btw"] or 0) for i in invoices.data), 2)
-        rev_btw = round(sum(float(i["btw_amount"] or 0) for i in invoices.data), 2)
-        exp_ex = round(sum(float(e["amount_ex_btw"] or 0) for e in expenses.data), 2)
-        exp_btw = round(sum(float(e["btw_amount"] or 0) for e in expenses.data), 2)
+    for q, (invoices, expenses) in enumerate(rows_by_quarter, start=1):
+        rev_ex = round(sum(float(i["subtotal_ex_btw"] or 0) for i in invoices), 2)
+        rev_btw = round(sum(float(i["btw_amount"] or 0) for i in invoices), 2)
+        exp_ex = round(sum(float(e["amount_ex_btw"] or 0) for e in expenses), 2)
+        exp_btw = round(sum(float(e["btw_amount"] or 0) for e in expenses), 2)
 
         quarters.append({
             "quarter": q,
@@ -85,18 +67,11 @@ def get_year_data(user_id: str, year: int):
             "expenses_btw": exp_btw,
             "profit": round(rev_ex - exp_ex, 2),
             "btw_to_pay": round(rev_btw - exp_btw, 2),
-            "invoice_count": len(invoices.data),
+            "invoice_count": len(invoices),
         })
 
-    all_expenses = supabase.table("expenses")\
-        .select("amount_ex_btw, category")\
-        .eq("user_id", user_id)\
-        .gte("expense_date", f"{year}-01-01")\
-        .lte("expense_date", f"{year}-12-31")\
-        .execute()
-
     category_totals = {}
-    for exp in all_expenses.data:
+    for exp in year_expenses:
         cat = exp.get('category', 'general')
         category_totals[cat] = category_totals.get(cat, 0) + float(exp['amount_ex_btw'] or 0)
 
@@ -113,11 +88,7 @@ def get_year_data(user_id: str, year: int):
         .execute()
     manual_hours = round(sum(float(h["hours"]) for h in (manual_hrs_result.data or [])), 2)
 
-    inv_ids_result = supabase.table("invoices").select("id")\
-        .eq("user_id", user_id).neq("status", "draft")\
-        .gte("invoice_date", f"{year}-01-01")\
-        .lte("invoice_date", f"{year}-12-31").execute()
-    inv_ids = [i["id"] for i in (inv_ids_result.data or [])]
+    inv_ids = [i["id"] for i in year_invoices]
     invoice_hours = 0.0
     if inv_ids:
         try:
