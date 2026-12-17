@@ -7,6 +7,10 @@ router = APIRouter()
 
 HOURS_PER_DAY = 9.0
 IN_FILTER_CHUNK = 100
+# PostgREST caps each response (1000 rows by default). A batch that comes
+# close may have been cut where the per-project queries were not, so it is
+# re-read with the original per-project queries.
+BATCH_ROW_GUARD = 500
 
 
 def _calc_invoice_hours_for_project(project_id: str, user_id: str) -> float:
@@ -46,7 +50,8 @@ def _calc_invoice_hours_for_project(project_id: str, user_id: str) -> float:
         return 0.0
 
 
-def _chunks(values: list, size: int = IN_FILTER_CHUNK):
+def _chunks(values: list):
+    size = IN_FILTER_CHUNK
     for i in range(0, len(values), size):
         yield values[i:i + size]
 
@@ -54,13 +59,20 @@ def _chunks(values: list, size: int = IN_FILTER_CHUNK):
 def _rows_by_project(table: str, columns: str, user_id: str, project_ids: list,
                      exclude_drafts: bool = False) -> dict:
     grouped: dict = {pid: [] for pid in project_ids}
-    for chunk in _chunks(project_ids):
-        query = supabase.table(table).select(columns)\
-            .eq("user_id", user_id)\
-            .in_("project_id", chunk)
+
+    def rows(project_filter):
+        query = project_filter(supabase.table(table).select(columns).eq("user_id", user_id))
         if exclude_drafts:
             query = query.neq("status", "draft")
-        for row in (query.execute().data or []):
+        return query.execute().data or []
+
+    for chunk in _chunks(project_ids):
+        batch = rows(lambda q: q.in_("project_id", chunk))
+        if len(batch) >= BATCH_ROW_GUARD:
+            for pid in chunk:
+                grouped[pid] = rows(lambda q: q.eq("project_id", pid))
+            continue
+        for row in batch:
             if row.get("project_id") in grouped:
                 grouped[row["project_id"]].append(row)
     return grouped
@@ -82,6 +94,8 @@ def _invoice_hours_by_project(invoices_by_project: dict, user_id: str) -> dict:
                 .select("invoice_id, quantity, unit")\
                 .in_("invoice_id", chunk)\
                 .execute()
+            if len(lines.data or []) >= BATCH_ROW_GUARD:
+                raise RuntimeError(f"{len(lines.data)} invoice lines in one batch")
             for line in (lines.data or []):
                 pid = project_of.get(line.get("invoice_id"))
                 if pid is None:

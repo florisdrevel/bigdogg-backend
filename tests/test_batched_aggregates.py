@@ -201,3 +201,61 @@ def test_no_data_user_matches(monkeypatch):
     old = legacy.get_year_data("nobody", 2026)
     _use(monkeypatch)
     assert annual_report.get_year_data("nobody", 2026) == old
+
+
+async def test_projects_chunking_really_splits_queries(monkeypatch):
+    monkeypatch.setattr(projects, "get_user_id", lambda _r: U)
+    monkeypatch.setattr(projects, "IN_FILTER_CHUNK", 2)
+    fake = _use(monkeypatch)
+    await projects.get_projects(SimpleNamespace())
+    assert fake.calls.count("expenses") == 2
+    assert fake.calls.count("hours") == 2
+
+
+@pytest.mark.parametrize("year", [2025, 2026])
+def test_get_year_data_large_year_uses_per_quarter_queries(monkeypatch, year):
+    monkeypatch.setattr(overview, "BATCH_ROW_GUARD", 2)
+    legacy_fake = _use(monkeypatch)
+    old = legacy.get_year_data(U, year)
+    old_calls = len(legacy_fake.calls)
+    fake = _use(monkeypatch)
+    assert annual_report.get_year_data(U, year) == old
+    if year == 2026:
+        assert len(fake.calls) == old_calls
+
+
+async def test_annual_overview_large_year_uses_per_quarter_queries(monkeypatch):
+    monkeypatch.setattr(overview, "get_user_id", lambda _r: U)
+    monkeypatch.setattr(overview, "BATCH_ROW_GUARD", 2)
+    _use(monkeypatch)
+    old = legacy.get_annual_overview(U, 2026)
+    fake = _use(monkeypatch)
+    assert await overview.get_annual_overview(SimpleNamespace(), year=2026) == old
+    assert fake.calls.count("invoices") >= 5
+
+
+async def test_projects_large_batches_use_per_project_queries(monkeypatch):
+    monkeypatch.setattr(projects, "get_user_id", lambda _r: U)
+    monkeypatch.setattr(projects, "BATCH_ROW_GUARD", 2)
+    _use(monkeypatch)
+    expected = legacy.get_projects(U)
+    fake = _use(monkeypatch)
+    assert await projects.get_projects(SimpleNamespace()) == expected
+    assert fake.calls.count("expenses") == 1 + 3
+
+
+def test_timestamp_dates_bucket_like_the_range_queries(monkeypatch):
+    tables = copy.deepcopy(TABLES)
+    for row in tables["invoices"] + tables["expenses"]:
+        key = "invoice_date" if "invoice_date" in row else "expense_date"
+        if row[key]:
+            row[key] = f"{row[key]}T00:00:00+00:00"
+    tables["expenses"].append(_exp("e-late", "2026-03-31T09:30:00+00:00", 1, 0.21))
+    _use(monkeypatch, tables)
+    _, _, quarters = overview.year_rows_by_quarter(U, 2026, "id", "amount_ex_btw")
+    q1_invoices = {i["id"] for i in quarters[0][0]}
+    assert {"i-jan1", "i-mar31"} <= q1_invoices
+    q1_dates = sorted(e["expense_date"] for e in quarters[0][1])
+    assert "2026-03-31T00:00:00+00:00" in q1_dates
+    assert "2026-03-31T09:30:00+00:00" not in q1_dates
+    assert all("2026-03-31T09:30" not in e["expense_date"] for q in quarters for e in q[1])
