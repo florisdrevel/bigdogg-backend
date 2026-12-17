@@ -23,6 +23,8 @@ from app.services.push import send_push_to_user
 
 router = APIRouter()
 
+LIST_LIMIT_MAX = 200
+
 
 def user_language(user_id: str) -> str:
     try:
@@ -77,6 +79,7 @@ def create_notification(
 @router.get("/")
 async def list_notifications(request: Request, limit: int = 50):
     user_id = get_user_id(request)
+    limit = min(max(limit, 1), LIST_LIMIT_MAX)
     try:
         result = supabase.table("notifications")\
             .select("*").eq("user_id", user_id)\
@@ -92,11 +95,21 @@ async def list_notifications(request: Request, limit: int = 50):
 async def unread_count(request: Request):
     user_id = get_user_id(request)
     try:
-        result = supabase.table("notifications")\
-            .select("id", count="exact")\
-            .eq("user_id", user_id)\
-            .is_("read_at", "null")\
-            .execute()
+        try:
+            result = supabase.table("notifications")\
+                .select("id", count="exact", head=True)\
+                .eq("user_id", user_id)\
+                .is_("read_at", "null")\
+                .execute()
+        except Exception as e:
+            print(f"[notifications] unread-count head request failed, retrying: {e}")
+            result = None
+        if result is None or result.count is None:
+            result = supabase.table("notifications")\
+                .select("id", count="exact")\
+                .eq("user_id", user_id)\
+                .is_("read_at", "null")\
+                .execute()
         return {"count": result.count or 0}
     except Exception as e:
         print(f"[notifications] unread-count failed: {e}")
