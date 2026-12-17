@@ -9,6 +9,7 @@ from app.services.ai_quota import require_ai_access, record_ai_usage
 from app.services.tenant_db import require_owned_id, delete_owned, update_owned
 from app.services.depreciation import suggest_investment
 from app.services.receipts import signed_receipt_url
+from app.services.uploads import DOCUMENT_MAX_BYTES, read_capped
 import anthropic
 import base64
 import json
@@ -45,7 +46,7 @@ def get_user_id(request: Request) -> str:
 async def store_receipt_file(user_id: str, file_stem: str, file: UploadFile) -> str:
     """Upload a receipt to the private `receipts` bucket and return its
     storage path (signed URLs are minted at read time)."""
-    content = await file.read()
+    content = await read_capped(file, DOCUMENT_MAX_BYTES)
     filename = file.filename or "receipt.jpg"
     content_type = file.content_type or "image/jpeg"
 
@@ -146,9 +147,8 @@ def _extract_json(text: str) -> dict:
 async def parse_receipt(request: Request, file: UploadFile = File(...)):
     user_id = get_user_id(request)
     require_ai_access(user_id, "parse-receipt")
+    content = await read_capped(file, DOCUMENT_MAX_BYTES)
     try:
-        content = await file.read()
-
         filename = file.filename or "receipt.jpg"
         ext = filename.lower().split(".")[-1]
         content_type = file.content_type or "image/jpeg"

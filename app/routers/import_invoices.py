@@ -6,6 +6,7 @@ from app.config import settings
 from app.routers.subscription import require_active_paid
 from app.services.ai_quota import require_ai_quota, record_ai_usage
 from app.services.depreciation import suggest_investment
+from app.services.uploads import DOCUMENT_MAX_BYTES, read_capped
 import anthropic
 import base64
 import json
@@ -151,7 +152,7 @@ async def import_invoices(
     for file in files:
         filename = file.filename or "invoice.pdf"
         try:
-            content = await file.read()
+            content = await read_capped(file, DOCUMENT_MAX_BYTES)
             content_type = file.content_type or "application/pdf"
 
             parsed = await _parse_invoice_file(
@@ -288,7 +289,7 @@ async def import_expenses(
     for file in files:
         filename = file.filename or "expense.pdf"
         try:
-            content = await file.read()
+            content = await read_capped(file, DOCUMENT_MAX_BYTES)
             content_type = file.content_type or "application/pdf"
 
             parsed = await _parse_invoice_file(

@@ -28,12 +28,19 @@ from datetime import datetime, timezone, timedelta, date
 from app.database import supabase
 from app.config import settings
 from app.services.receipts import signed_receipt_url
+from app.services.rate_limit import SlidingWindowLimiter
 import resend
 import csv
+import html
 import io
 
 router = APIRouter()
 resend.api_key = settings.resend_api_key
+
+_invite_limiter = SlidingWindowLimiter(
+    max_hits=10, window_seconds=3600,
+    detail="Te veel uitnodigingen verstuurd. Probeer het later opnieuw.",
+)
 
 
 # ─── Auth helpers ────────────────────────────────────────────
@@ -99,7 +106,7 @@ def _send_first_access_email(owner_id: str, ip: str) -> None:
 <tr><td style="padding:28px 32px;">
 <h1 style="margin:0 0 12px 0;font-size:18px;color:#1B3A4B;">Je accountantsportaal is geopend</h1>
 <p style="margin:0 0 12px 0;font-size:14px;line-height:1.6;color:#4A6572;">
-Je accountantsportaal-link is zojuist voor het eerst geopend vanaf <strong>{ip}</strong> op {when}.
+Je accountantsportaal-link is zojuist voor het eerst geopend vanaf <strong>{html.escape(ip)}</strong> op {when}.
 </p>
 <p style="margin:0 0 0 0;font-size:13px;line-height:1.6;color:#4A6572;">
 Was dit niet jouw accountant? Trek de link direct in via Instellingen → Mijn accountant.
@@ -186,6 +193,7 @@ def _resolve_portal_token(token: str, request: Request | None = None) -> dict:
 @router.post("/invite")
 async def invite_accountant(request: Request):
     user_id = get_user_id(request)
+    _invite_limiter.check(f"invite:{user_id}")
     body = await request.json()
     email = (body or {}).get("email", "").strip().lower()
     if not email or "@" not in email:
@@ -869,6 +877,15 @@ _LEDGER_EXPENSES = {
     "other":     "4900",
 }
 
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(value) -> str:
+    text = str(value)
+    if text.startswith(_CSV_FORMULA_PREFIXES):
+        return "'" + text
+    return text
+
 
 @router.get("/portal/{token}/export.csv")
 async def portal_export_csv(token: str, request: Request, year: int | None = None):
@@ -923,9 +940,9 @@ async def portal_export_csv(token: str, request: Request, year: int | None = Non
         writer.writerow([
             "Verkoop",
             inv_row.get("invoice_date") or "",
-            inv_row.get("invoice_number") or "",
-            client,
-            line.get("description") or "",
+            _csv_safe(inv_row.get("invoice_number") or ""),
+            _csv_safe(client),
+            _csv_safe(line.get("description") or ""),
             f"{ex:.2f}".replace(".", ","),
             f"{rate}%",
             f"{btw:.2f}".replace(".", ","),
@@ -944,7 +961,7 @@ async def portal_export_csv(token: str, request: Request, year: int | None = Non
             e.get("expense_date") or "",
             "",
             "",
-            e.get("description") or "",
+            _csv_safe(e.get("description") or ""),
             f"{ex:.2f}".replace(".", ","),
             f"{rate}%",
             f"{btw:.2f}".replace(".", ","),

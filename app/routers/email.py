@@ -5,11 +5,17 @@ from app.routers.pdf import _generate_pdf
 from app.routers.quotes import _generate_quote_pdf
 from datetime import datetime, timezone
 from app.services.tokens import expiry_in_days, QUOTE_SHARE_TTL_DAYS
+from app.services.rate_limit import SlidingWindowLimiter
 import resend
 import base64
 
 router = APIRouter()
 resend.api_key = settings.resend_api_key
+
+_send_limiter = SlidingWindowLimiter(
+    max_hits=60, window_seconds=3600,
+    detail="Je hebt het maximum aantal e-mails per uur bereikt. Probeer het later opnieuw.",
+)
 
 
 def get_user_id_and_email(request: Request):
@@ -135,6 +141,7 @@ def _invoice_email_html(*, client_name: str, invoice_number: str,
 @router.post("/invoice/{invoice_id}")
 async def send_invoice_email(invoice_id: str, request: Request):
     user_id, sender_email = get_user_id_and_email(request)
+    _send_limiter.check(f"email:{user_id}")
 
     # Optional body parameter `include_payment_link` (default True). When
     # false the Stripe link is suppressed from the body even if the
@@ -302,6 +309,7 @@ async def send_quote_email(quote_id: str, request: Request):
     Sets the quote status to 'sent' on success.
     """
     user_id, sender_email = get_user_id_and_email(request)
+    _send_limiter.check(f"email:{user_id}")
 
     try:
         quote_result = supabase.table("quotes")\

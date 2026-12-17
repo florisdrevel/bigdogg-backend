@@ -13,6 +13,11 @@ import io
 import urllib.request
 from xml.sax.saxutils import escape as xml_escape
 
+
+def _markup(value) -> str:
+    return xml_escape('' if value is None else str(value))
+
+
 router = APIRouter()
 
 TEAL = colors.HexColor('#1B3A4B')
@@ -146,12 +151,12 @@ def _generate_pdf(invoice, lines, profile, client, sender_email=''):
     if logo_img:
         header_data = [[
             logo_img,
-            Paragraph(invoice['invoice_number'], number_style),
+            Paragraph(_markup(invoice['invoice_number']), number_style),
         ]]
     else:
         header_data = [[
-            Paragraph(display_name, name_style),
-            Paragraph(invoice['invoice_number'], number_style),
+            Paragraph(_markup(display_name), name_style),
+            Paragraph(_markup(invoice['invoice_number']), number_style),
         ]]
     header_table = Table(header_data, colWidths=[page_width * 0.6, page_width * 0.4])
     header_table.setStyle(TableStyle([
@@ -164,49 +169,49 @@ def _generate_pdf(invoice, lines, profile, client, sender_email=''):
 
     sender_lines = []
     if profile.get('full_name'):
-        sender_lines.append(Paragraph(profile['full_name'], value_bold_style))
+        sender_lines.append(Paragraph(_markup(profile['full_name']), value_bold_style))
     if profile.get('address'):
-        sender_lines.append(Paragraph(profile['address'], value_style))
+        sender_lines.append(Paragraph(_markup(profile['address']), value_style))
     if profile.get('postcode') or profile.get('city'):
         sender_lines.append(Paragraph(
-            f"{profile.get('postcode', '')} {profile.get('city', '')}".strip(), value_style))
+            _markup(f"{profile.get('postcode') or ''} {profile.get('city') or ''}".strip()), value_style))
     if profile.get('kvk_number'):
-        sender_lines.append(Paragraph(f"KVK: {profile['kvk_number']}", subtitle_style))
+        sender_lines.append(Paragraph(f"KVK: {_markup(profile['kvk_number'])}", subtitle_style))
     if profile.get('btw_number'):
-        sender_lines.append(Paragraph(f"BTW: {profile['btw_number']}", subtitle_style))
+        sender_lines.append(Paragraph(f"BTW: {_markup(profile['btw_number'])}", subtitle_style))
     if profile.get('iban'):
-        sender_lines.append(Paragraph(f"IBAN: {profile['iban']}", subtitle_style))
+        sender_lines.append(Paragraph(f"IBAN: {_markup(profile['iban'])}", subtitle_style))
     if profile.get('bic'):
-        sender_lines.append(Paragraph(f"BIC: {profile['bic']}", subtitle_style))
+        sender_lines.append(Paragraph(f"BIC: {_markup(profile['bic'])}", subtitle_style))
     if sender_email:
-        sender_lines.append(Paragraph(sender_email, subtitle_style))
+        sender_lines.append(Paragraph(_markup(sender_email), subtitle_style))
 
     client_lines = []
     if client.get('company_name'):
-        client_lines.append(Paragraph(client['company_name'], value_bold_style))
+        client_lines.append(Paragraph(_markup(client['company_name']), value_bold_style))
     if client.get('contact_name'):
-        client_lines.append(Paragraph(client['contact_name'], value_style))
+        client_lines.append(Paragraph(_markup(client['contact_name']), value_style))
     if client.get('address'):
-        client_lines.append(Paragraph(client['address'], value_style))
+        client_lines.append(Paragraph(_markup(client['address']), value_style))
     if client.get('postcode') or client.get('city'):
         client_lines.append(Paragraph(
-            f"{client.get('postcode', '')} {client.get('city', '')}".strip(), value_style))
+            _markup(f"{client.get('postcode') or ''} {client.get('city') or ''}".strip()), value_style))
     if client.get('email'):
-        client_lines.append(Paragraph(client['email'], subtitle_style))
+        client_lines.append(Paragraph(_markup(client['email']), subtitle_style))
     if client.get('kvk_number'):
-        client_lines.append(Paragraph(f"KVK: {client['kvk_number']}", subtitle_style))
+        client_lines.append(Paragraph(f"KVK: {_markup(client['kvk_number'])}", subtitle_style))
     if client.get('btw_number'):
-        client_lines.append(Paragraph(f"BTW: {client['btw_number']}", subtitle_style))
+        client_lines.append(Paragraph(f"BTW: {_markup(client['btw_number'])}", subtitle_style))
 
     date_lines = [
         Paragraph('FACTUURDATUM', label_style),
-        Paragraph(invoice.get('invoice_date', ''), value_style),
+        Paragraph(_markup(invoice.get('invoice_date', '')), value_style),
         Spacer(1, 3*mm),
         Paragraph('VERVALDATUM', label_style),
-        Paragraph(invoice.get('due_date', ''), value_style),
+        Paragraph(_markup(invoice.get('due_date', '')), value_style),
         Spacer(1, 3*mm),
         Paragraph('STATUS', label_style),
-        Paragraph(invoice.get('status', '').upper(), value_bold_style),
+        Paragraph(_markup(invoice.get('status', '').upper()), value_bold_style),
     ]
 
     info_data = [[
@@ -293,7 +298,7 @@ def _generate_pdf(invoice, lines, profile, client, sender_email=''):
     else:
         footer_text += " Bij vragen kunt u contact opnemen via e-mail."
 
-    story.append(Paragraph(footer_text, ParagraphStyle(
+    story.append(Paragraph(_markup(footer_text), ParagraphStyle(
         'Footer', fontName=font_regular, fontSize=9, textColor=TEXT_SECONDARY, alignment=TA_CENTER,
     )))
 

@@ -57,6 +57,7 @@ from app.services.invoice_paid import mark_paid_and_notify
 from app.services.bank_statement_parser import parse_statement
 from app.services.tenant_db import require_owned_id, update_owned
 from app.services.ai_quota import require_ai_access, record_ai_usage
+from app.services.uploads import DOCUMENT_MAX_BYTES, read_capped
 
 
 router = APIRouter()
@@ -1522,7 +1523,7 @@ async def import_bank_statement(request: Request, file: UploadFile = File(...)):
       * PDF (rekeningoverzicht) — parsed via Claude vision
     """
     user_id = get_user_id(request)
-    raw = await file.read()
+    raw = await read_capped(file, DOCUMENT_MAX_BYTES)
     if not raw:
         raise HTTPException(status_code=400, detail="empty_file")
 
@@ -1756,7 +1757,7 @@ def _build_report_pdf(
     from reportlab.platypus import (
         SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, HRFlowable,
     )
-    from app.routers.pdf import TEAL, GOLD, LIGHT_GREY, MID_GREY, TEXT_SECONDARY
+    from app.routers.pdf import TEAL, GOLD, LIGHT_GREY, MID_GREY, TEXT_SECONDARY, _markup
 
     profile = profile or {}
     business_name = (profile.get("business_name")
@@ -1789,7 +1790,7 @@ def _build_report_pdf(
         subtitle = "All transactions" if en else "Alle transacties"
     story = [
         Table(
-            [[Paragraph(business_name, name_style),
+            [[Paragraph(_markup(business_name), name_style),
               Paragraph(f"{title}<br/>{subtitle}", title_style)]],
             colWidths=[page_width * 0.55, page_width * 0.45],
             style=TableStyle([
@@ -1800,7 +1801,7 @@ def _build_report_pdf(
         Spacer(1, 2 * mm),
         HRFlowable(width="100%", thickness=3, color=GOLD, spaceAfter=4 * mm),
         Table(
-            [[[Paragraph('NAME' if en else 'NAAM', label_style), Paragraph(profile.get('full_name', '—') or '—', value_style)],
+            [[[Paragraph('NAME' if en else 'NAAM', label_style), Paragraph(_markup(profile.get('full_name', '—') or '—'), value_style)],
               [Paragraph('COUNT' if en else 'AANTAL', label_style), Paragraph(str(len(rows)), value_style)],
               [Paragraph('GENERATED' if en else 'GEGENEREERD', label_style), Paragraph(_dt.now().strftime('%d-%m-%Y'), value_style)]]],
             colWidths=[page_width / 3] * 3,

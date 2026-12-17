@@ -4,7 +4,7 @@ from datetime import date
 from pydantic import BaseModel
 from app.database import supabase
 from app.routers.overview import get_quarter_dates, get_user_id
-from app.routers.pdf import TEAL, GOLD, LIGHT_GREY, MID_GREY, TEXT_SECONDARY
+from app.routers.pdf import TEAL, GOLD, LIGHT_GREY, MID_GREY, TEXT_SECONDARY, _markup
 from app.services.receipts import signed_receipt_url
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
@@ -98,7 +98,7 @@ def _generate_btw_pdf(profile: dict, financials: dict, year: int, quarter: int) 
     number_style = ParagraphStyle('Number', fontName='Helvetica-Bold', fontSize=14,             textColor=TEAL)
 
     header_data = [[
-        Paragraph(business_name, name_style),
+        Paragraph(_markup(business_name), name_style),
         Paragraph(f"BTW Aangifte Q{quarter} {year}", number_style),
     ]]
     header_table = Table(header_data, colWidths=[page_width * 0.6, page_width * 0.4])
@@ -113,7 +113,7 @@ def _generate_btw_pdf(profile: dict, financials: dict, year: int, quarter: int) 
     # ── Meta row ──────────────────────────────────────────────────────────────
     meta_data = [[
         [Paragraph("PERIODE",           label_style), Paragraph(period_str,   value_style)],
-        [Paragraph("BTW-NUMMER",        label_style), Paragraph(btw_number,   value_style)],
+        [Paragraph("BTW-NUMMER",        label_style), Paragraph(_markup(btw_number), value_style)],
         [Paragraph("AANGIFTE DEADLINE", label_style), Paragraph(deadline_str, value_bold)],
     ]]
     meta_table = Table(meta_data, colWidths=[page_width/3, page_width/3, page_width/3])

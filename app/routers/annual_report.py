@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, Request, Query
 from fastapi.responses import Response
 from app.database import supabase
 from app.config import settings
-from app.routers.pdf import TEAL, GOLD, LIGHT_GREY, MID_GREY, TEXT_SECONDARY
+from app.routers.pdf import TEAL, GOLD, LIGHT_GREY, MID_GREY, TEXT_SECONDARY, _markup
 from app.routers.subscription import require_active_paid
 from app.services.ai_quota import require_ai_quota, record_ai_usage
 from app.services.cron_auth import require_cron_secret
@@ -331,7 +331,7 @@ def _generate_annual_pdf(data_current, data_prev, profile, tax_tips, lang='nl'):
     year = data_current['year']
 
     header_data = [[
-        Paragraph(business_name, name_style),
+        Paragraph(_markup(business_name), name_style),
         Paragraph(f"{_t('Jaarrapport', 'Annual Report', lang)} {year}\n{_t('Inkomstenbelasting', 'Income Tax', lang)}", number_style),
     ]]
     header_table = Table(header_data, colWidths=[page_width * 0.6, page_width * 0.4])
@@ -345,9 +345,9 @@ def _generate_annual_pdf(data_current, data_prev, profile, tax_tips, lang='nl'):
 
     meta_data = [[
         [Paragraph(_t('NAAM', 'NAME', lang), label_style),
-         Paragraph(profile.get('full_name', '—'), value_style)],
+         Paragraph(_markup(profile.get('full_name', '—')), value_style)],
         [Paragraph('KVK', label_style),
-         Paragraph(profile.get('kvk_number', '—'), value_style)],
+         Paragraph(_markup(profile.get('kvk_number', '—')), value_style)],
         [Paragraph(_t('AANGIFTE PERIODE', 'FILING PERIOD', lang), label_style),
          Paragraph(f"1 {_t('maart', 'March', lang)} — 30 {_t('april', 'April', lang)} {year + 1}", value_style)],
     ]]
@@ -694,7 +694,7 @@ def _generate_annual_pdf(data_current, data_prev, profile, tax_tips, lang='nl'):
     for line in tax_tips.split('\n'):
         line = line.strip()
         if line:
-            story.append(Paragraph(line, tip_style))
+            story.append(Paragraph(_markup(line), tip_style))
             story.append(Spacer(1, 2*mm))
 
     story.append(Spacer(1, 8*mm))

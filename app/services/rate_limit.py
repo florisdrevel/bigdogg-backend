@@ -10,6 +10,7 @@ Not constant-memory: keys are pruned lazily on each call, so a flood of
 distinct keys is bounded by the request rate, not retained forever.
 """
 from __future__ import annotations
+import threading
 import time
 from collections import deque
 
@@ -17,10 +18,13 @@ from fastapi import HTTPException, Request
 
 
 class SlidingWindowLimiter:
-    def __init__(self, max_hits: int, window_seconds: float):
+    def __init__(self, max_hits: int, window_seconds: float,
+                 detail: str = "Too many requests. Please try again later."):
         self.max_hits = max_hits
         self.window = window_seconds
+        self.detail = detail
         self._hits: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
 
     def check(self, key: str) -> None:
         """Record one hit for `key`; raise HTTP 429 if it exceeds the
@@ -28,6 +32,10 @@ class SlidingWindowLimiter:
         should fall back to a sensible default key)."""
         if not key:
             return
+        with self._lock:
+            self._check_locked(key)
+
+    def _check_locked(self, key: str) -> None:
         now = time.monotonic()
         cutoff = now - self.window
         bucket = self._hits.get(key)
@@ -40,7 +48,7 @@ class SlidingWindowLimiter:
             retry = int(self.window - (now - bucket[0])) + 1
             raise HTTPException(
                 status_code=429,
-                detail="Too many requests. Please try again later.",
+                detail=self.detail,
                 headers={"Retry-After": str(max(retry, 1))},
             )
         bucket.append(now)

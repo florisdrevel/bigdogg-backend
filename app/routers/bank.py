@@ -19,6 +19,7 @@ from fastapi import APIRouter, HTTPException, Request, UploadFile, File
 from app.database import supabase
 from app.config import settings
 from app.services.ai_quota import require_ai_access, record_ai_usage
+from app.services.uploads import DOCUMENT_MAX_BYTES, read_capped
 import anthropic
 import base64
 import json
@@ -88,7 +89,7 @@ async def parse_statement(request: Request, file: UploadFile = File(...)):
     user_id = get_user_id(request)
     require_ai_access(user_id, "parse-statement")
 
-    raw = await file.read()
+    raw = await read_capped(file, DOCUMENT_MAX_BYTES)
     if not raw:
         raise HTTPException(status_code=400, detail="empty_file")
     if raw[:5] != b"%PDF-":

@@ -129,8 +129,10 @@ async def test_upload_receipt_foreign_investment_404s(db, monkeypatch):
 async def test_upload_receipt_stores_path(db, monkeypatch):
     _as_user(monkeypatch, "user-A")
 
-    async def _read():
-        return b"%PDF"
+    chunks = [b"%PDF"]
+
+    async def _read(size=-1):
+        return chunks.pop(0) if chunks else b""
 
     file = SimpleNamespace(filename="factuur.pdf", content_type="application/pdf", read=_read)
     res = await investments_router.upload_investment_receipt("i-A", _req(), file)

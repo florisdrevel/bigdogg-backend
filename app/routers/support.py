@@ -13,6 +13,10 @@ resend.api_key = settings.resend_api_key
 # can't be turned into an email-bomb relay. 5 messages / 10 minutes is
 # generous for a real user, hostile to a script.
 _support_limiter = SlidingWindowLimiter(max_hits=5, window_seconds=600)
+_support_global_limiter = SlidingWindowLimiter(
+    max_hits=50, window_seconds=3600,
+    detail="Te veel supportberichten op dit moment. Probeer het later opnieuw of mail info@bigdogg.nl.",
+)
 
 # Default to info@bigdogg.nl, but let the operator override via env var.
 # Comma-separated list also supported, e.g. "info@bigdogg.nl,founder@gmail.com".
@@ -44,6 +48,8 @@ async def submit_support(request: Request, payload: dict = Body(...)):
         raise HTTPException(status_code=400, detail="name too long")
     if len(message) > 5000:
         raise HTTPException(status_code=400, detail="message too long")
+
+    _support_global_limiter.check("support:global")
 
     contact_label = (
         "Video call" if preferred_contact == "video" else "Email"
@@ -88,8 +94,8 @@ async def submit_support(request: Request, payload: dict = Body(...)):
             f"[support] sent to={recipients} reply_to={email} "
             f"resend_id={result.get('id') if isinstance(result, dict) else result}"
         )
-        return {"success": True, "to": recipients}
+        return {"success": True}
     except Exception as e:
         print(f"[support] error: {type(e).__name__}: {e}")
         traceback.print_exc()
-        raise HTTPException(status_code=500, detail=f"Could not send message: {e}")
+        raise HTTPException(status_code=500, detail="Could not send message")

@@ -10,6 +10,8 @@ from supabase import AuthApiError, AuthRetryableError
 from app.services.rate_limit import SlidingWindowLimiter, client_ip
 from datetime import datetime, timezone
 import hashlib
+import html
+import ipaddress
 import re
 import threading
 import stripe
@@ -63,6 +65,10 @@ def _ip_location(ip: str) -> str:
     if not ip or ip in ("unknown", "127.0.0.1", "::1") or ip.startswith("10."):
         return ""
     try:
+        ip = str(ipaddress.ip_address(ip.strip()))
+    except ValueError:
+        return ""
+    try:
         import urllib.request as _ur
         import json as _json
         req = _ur.Request(
@@ -107,7 +113,7 @@ def _send_new_device_email(email: str, user_agent: str, ip: str) -> None:
     # ── Branded HTML body (BigDogg teal/gold, same vibe as quote email) ──
     location_html = (
         f'<tr><td style="padding:6px 0;color:#4A6572;font-size:13px;">'
-        f'<strong style="color:#1B3A4B;">Locatie:</strong> {location}</td></tr>'
+        f'<strong style="color:#1B3A4B;">Locatie:</strong> {html.escape(location)}</td></tr>'
     ) if location else ""
     html_body = f"""<!DOCTYPE html>
 <html lang="nl">
@@ -125,7 +131,7 @@ def _send_new_device_email(email: str, user_agent: str, ip: str) -> None:
           </p>
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F5F3EF;border-radius:10px;padding:14px 16px;">
             <tr><td style="padding:6px 0;color:#4A6572;font-size:13px;"><strong style="color:#1B3A4B;">Apparaat:</strong> {device}</td></tr>
-            <tr><td style="padding:6px 0;color:#4A6572;font-size:13px;"><strong style="color:#1B3A4B;">IP:</strong> {ip}</td></tr>
+            <tr><td style="padding:6px 0;color:#4A6572;font-size:13px;"><strong style="color:#1B3A4B;">IP:</strong> {html.escape(ip)}</td></tr>
             {location_html}
             <tr><td style="padding:6px 0;color:#4A6572;font-size:13px;"><strong style="color:#1B3A4B;">Tijdstip:</strong> {when}</td></tr>
           </table>

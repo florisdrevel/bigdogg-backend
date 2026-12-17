@@ -3,8 +3,22 @@ from pydantic import BaseModel, field_validator
 from typing import Optional
 from app.database import supabase
 from app.services.invoice_font import normalize_invoice_font, is_missing_column_error, INVOICE_FONTS
+from app.services.uploads import LOGO_MAX_BYTES, logo_type, read_capped
 
 router = APIRouter()
+
+_logo_bucket_checked = False
+
+
+def _ensure_logo_bucket() -> None:
+    global _logo_bucket_checked
+    if _logo_bucket_checked:
+        return
+    _logo_bucket_checked = True
+    try:
+        supabase.storage.create_bucket("logos", options={"public": True})
+    except Exception:
+        pass
 
 
 class ProfileUpdate(BaseModel):
@@ -125,14 +139,16 @@ async def upload_logo(request: Request, file: UploadFile = File(...)):
         user_id = user.user.id
     except Exception:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
+    file_bytes = await read_capped(file, LOGO_MAX_BYTES)
+    detected = logo_type(file_bytes, file.filename)
+    if detected is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Ongeldig bestandstype. Upload een PNG, JPG, WEBP of GIF.",
+        )
+    ext, content_type = detected
     try:
-        # Ensure logos bucket exists
-        try:
-            supabase.storage.create_bucket("logos", options={"public": True})
-        except Exception:
-            pass
-        file_bytes = await file.read()
-        ext = file.filename.split(".")[-1].lower() if file.filename else "png"
+        _ensure_logo_bucket()
         path = f"{user_id}/logo.{ext}"
         # Remove old logo if exists
         try:
@@ -141,7 +157,7 @@ async def upload_logo(request: Request, file: UploadFile = File(...)):
             pass
         supabase.storage.from_("logos").upload(
             path, file_bytes,
-            file_options={"content-type": file.content_type or "image/png", "upsert": "true"}
+            file_options={"content-type": content_type, "upsert": "true"}
         )
         public_url = supabase.storage.from_("logos").get_public_url(path)
         # Save to profile

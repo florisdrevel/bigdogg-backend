@@ -113,6 +113,8 @@ async def upload_investment_receipt(investment_id: str, request: Request, file: 
         file_path = await store_receipt_file(user_id, f"investment-{investment_id}", file)
         supabase.table("investments").update({"receipt_url": file_path}).eq("id", investment_id).eq("user_id", user_id).execute()
         return {"receipt_url": signed_receipt_url(file_path, user_id)}
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"UPLOAD INVESTMENT RECEIPT ERROR: {type(e).__name__}: {e}")
         raise HTTPException(status_code=400, detail=str(e))
