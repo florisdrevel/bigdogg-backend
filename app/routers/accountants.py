@@ -1227,7 +1227,7 @@ async def portal_annual_report_pdf(
 
     # Import lazily to avoid a circular import at module load time.
     from app.routers.annual_report import (
-        get_year_data, get_ai_tax_tips, _generate_annual_pdf,
+        get_year_data, get_ai_tax_tips, _generate_annual_pdf, TAX_TIPS_TIMEOUT,
     )
     from app.routers.subscription import require_active_paid
 
@@ -1262,7 +1262,7 @@ async def portal_annual_report_pdf(
     try:
         tax_tips = await asyncio.wait_for(
             get_ai_tax_tips(data_current, data_prev, profile, lang, owner_id),
-            timeout=25.0,
+            timeout=TAX_TIPS_TIMEOUT,
         )
     except Exception:
         tax_tips = fallback_tips

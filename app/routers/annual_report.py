@@ -4,7 +4,8 @@ from app.database import supabase
 from app.config import settings
 from app.routers.pdf import TEAL, GOLD, LIGHT_GREY, MID_GREY, TEXT_SECONDARY, _markup
 from app.routers.subscription import require_active_paid
-from app.services.ai_quota import require_ai_quota, record_ai_usage
+from app.services.ai_client import create_message
+from app.services.ai_quota import require_ai_quota
 from app.services.cron_auth import require_cron_secret
 from app.constants.tax_rates import (
     estimate_income_tax_reserve,
@@ -21,13 +22,16 @@ from reportlab.lib import colors
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable
 from reportlab.lib.enums import TA_CENTER
 from datetime import date, datetime
-import anthropic
 import resend
 import base64
 import io
 
 router = APIRouter()
 resend.api_key = settings.resend_api_key
+
+# Matches the shared Anthropic client timeout, so tips that arrive today
+# still arrive while a hung call no longer holds the download forever.
+TAX_TIPS_TIMEOUT = 60.0
 
 def get_user_id(request: Request) -> str:
     auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
@@ -233,7 +237,6 @@ async def get_ai_tax_tips(data_current, data_prev, profile, lang='nl', user_id: 
     # annual-report endpoint into Anthropic-billed oblivion.
     if user_id:
         require_ai_quota(user_id, "annual-report-tax-tips")
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
 
     if lang == 'en':
         prompt = f"""You are a Dutch tax advisor specializing in self-employed freelancers (ZZP'ers).
@@ -295,13 +298,12 @@ KVK: {profile.get('kvk_number', 'onbekend')}
 
 Geef de tips als een genummerde lijst (1. 2. 3. etc.), elk op een nieuwe regel. Max 800 woorden."""
 
-    message = client.messages.create(
+    message = await create_message(
+        user_id, "annual-report-tax-tips",
         model=settings.anthropic_model,
         max_tokens=1000,
         messages=[{"role": "user", "content": prompt}]
     )
-    if user_id:
-        record_ai_usage(user_id, "annual-report-tax-tips", message)
     return message.content[0].text
 
 def _t(nl, en, lang):
@@ -752,7 +754,7 @@ async def download_annual_report(
     try:
         tax_tips = await asyncio.wait_for(
             get_ai_tax_tips(data_current, data_prev, profile, lang, user_id),
-            timeout=25.0,
+            timeout=TAX_TIPS_TIMEOUT,
         )
     except Exception:
         tax_tips = fallback_tips

@@ -4,10 +4,10 @@ from datetime import date, timedelta
 from app.database import supabase
 from app.config import settings
 from app.routers.subscription import require_active_paid
-from app.services.ai_quota import require_ai_quota, record_ai_usage
+from app.services.ai_client import create_message
+from app.services.ai_quota import require_ai_quota
 from app.services.depreciation import suggest_investment
 from app.services.uploads import DOCUMENT_MAX_BYTES, read_capped
-import anthropic
 import base64
 import json
 import re
@@ -48,7 +48,6 @@ async def _parse_invoice_file(
     # halts the moment a user blows their daily cap, instead of running
     # all 100 Claude calls before the outer route checks.
     require_ai_quota(user_id, endpoint)
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
     base64_data = base64.standard_b64encode(content).decode("utf-8")
 
     ext = filename.lower().split(".")[-1]
@@ -120,7 +119,8 @@ Rules:
             },
         }
 
-    message = client.messages.create(
+    message = await create_message(
+        user_id, endpoint,
         model=settings.anthropic_model,
         max_tokens=500,
         messages=[{
@@ -131,7 +131,6 @@ Rules:
             ],
         }],
     )
-    record_ai_usage(user_id, endpoint, message)
 
     raw = message.content[0].text.strip()
     return _extract_json(raw)

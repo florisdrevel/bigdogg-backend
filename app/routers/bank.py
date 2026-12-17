@@ -18,9 +18,9 @@ imported as expenses via POST /expenses/.
 from fastapi import APIRouter, HTTPException, Request, UploadFile, File
 from app.database import supabase
 from app.config import settings
-from app.services.ai_quota import require_ai_access, record_ai_usage
+from app.services.ai_client import LONG_TIMEOUT, create_message
+from app.services.ai_quota import require_ai_access
 from app.services.uploads import DOCUMENT_MAX_BYTES, read_capped
-import anthropic
 import base64
 import json
 
@@ -87,7 +87,7 @@ def _strip_fences(text: str) -> str:
 @router.post("/parse-statement")
 async def parse_statement(request: Request, file: UploadFile = File(...)):
     user_id = get_user_id(request)
-    require_ai_access(user_id, "parse-statement")
+    tier = require_ai_access(user_id, "parse-statement")
 
     raw = await read_capped(file, DOCUMENT_MAX_BYTES)
     if not raw:
@@ -106,11 +106,12 @@ async def parse_statement(request: Request, file: UploadFile = File(...)):
     if not settings.anthropic_api_key:
         raise HTTPException(status_code=500, detail="ai_not_configured")
 
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
     b64 = base64.standard_b64encode(raw).decode("utf-8")
 
     try:
-        message = client.messages.create(
+        message = await create_message(
+            user_id, "parse-statement", trial=(tier == "trial"),
+            timeout=LONG_TIMEOUT,
             model=settings.anthropic_model,
             max_tokens=16000,
             messages=[{
@@ -128,11 +129,12 @@ async def parse_statement(request: Request, file: UploadFile = File(...)):
                 ],
             }],
         )
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"[bank] Claude call failed: {e}")
         raise HTTPException(status_code=502, detail="ai_request_failed")
 
-    record_ai_usage(user_id, "parse-statement", message)
     raw_text = _strip_fences(message.content[0].text)
 
     try:

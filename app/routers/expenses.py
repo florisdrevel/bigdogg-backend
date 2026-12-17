@@ -5,12 +5,12 @@ from datetime import date
 from app.database import supabase
 from app.config import settings
 from app.routers.banking import schedule_reconcile
-from app.services.ai_quota import require_ai_access, record_ai_usage
+from app.services.ai_client import create_message
+from app.services.ai_quota import require_ai_access
 from app.services.tenant_db import require_owned_id, delete_owned, update_owned
 from app.services.depreciation import suggest_investment
 from app.services.receipts import signed_receipt_url
 from app.services.uploads import DOCUMENT_MAX_BYTES, read_capped
-import anthropic
 import base64
 import json
 import re
@@ -146,7 +146,7 @@ def _extract_json(text: str) -> dict:
 @router.post("/parse-receipt")
 async def parse_receipt(request: Request, file: UploadFile = File(...)):
     user_id = get_user_id(request)
-    require_ai_access(user_id, "parse-receipt")
+    tier = require_ai_access(user_id, "parse-receipt")
     content = await read_capped(file, DOCUMENT_MAX_BYTES)
     try:
         filename = file.filename or "receipt.jpg"
@@ -164,8 +164,6 @@ async def parse_receipt(request: Request, file: UploadFile = File(...)):
                 "application/pdf": "pdf",
             }
             ext = ct_map.get(content_type, "jpg")
-
-        client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
 
         prompt_text = """Analyze this receipt or invoice and extract the expense information.
 Return ONLY a JSON object with these exact fields, nothing else, no markdown code fences:
@@ -190,7 +188,8 @@ Rules:
 
         if ext == "pdf" or content_type == "application/pdf":
             base64_data = base64.standard_b64encode(content).decode("utf-8")
-            message = client.messages.create(
+            message = await create_message(
+                user_id, "parse-receipt", trial=(tier == "trial"),
                 model=settings.anthropic_model,
                 max_tokens=500,
                 messages=[{
@@ -236,7 +235,8 @@ Rules:
                     print(f"RESIZE FAILED: {resize_err}")
 
             base64_data = base64.standard_b64encode(content).decode("utf-8")
-            message = client.messages.create(
+            message = await create_message(
+                user_id, "parse-receipt", trial=(tier == "trial"),
                 model=settings.anthropic_model,
                 max_tokens=500,
                 messages=[{
@@ -255,7 +255,6 @@ Rules:
                 }],
             )
 
-        record_ai_usage(user_id, "parse-receipt", message)
         raw = message.content[0].text.strip()
         parsed = _extract_json(raw)
 
@@ -273,6 +272,8 @@ Rules:
         )
         return result
 
+    except HTTPException:
+        raise
     except json.JSONDecodeError as e:
         print(f"JSON PARSE ERROR: {e}")
         raise HTTPException(status_code=422, detail="Could not parse receipt")

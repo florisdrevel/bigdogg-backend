@@ -1,13 +1,12 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
-from anthropic import Anthropic
 from app.database import supabase
 from app.config import settings
-from app.services.ai_quota import require_ai_access, record_ai_usage
+from app.services.ai_client import create_message
+from app.services.ai_quota import require_ai_access
 import json
 
 router = APIRouter()
-client = Anthropic(api_key=settings.anthropic_api_key)
 
 
 class PromptRequest(BaseModel):
@@ -29,7 +28,7 @@ def get_user_id(request: Request) -> str:
 @router.post("/parse-invoice")
 async def parse_invoice_prompt(data: PromptRequest, request: Request):
     user_id = get_user_id(request)
-    require_ai_access(user_id, "parse-invoice")
+    tier = require_ai_access(user_id, "parse-invoice")
 
     products = supabase.table("products")\
         .select("*")\
@@ -80,7 +79,8 @@ Use this exact format:
 {{"client_id": "uuid", "client_name": "name", "lines": [{{"description": "text", "quantity": 1, "unit_price_ex_btw": 0.00, "btw_rate": 21}}], "confidence": "high", "notes": ""}}"""
 
     try:
-        message = client.messages.create(
+        message = await create_message(
+            user_id, "parse-invoice", trial=(tier == "trial"),
             model=settings.anthropic_model,
             max_tokens=1024,
             messages=[
@@ -88,7 +88,6 @@ Use this exact format:
             ],
             system=system_prompt
         )
-        record_ai_usage(user_id, "parse-invoice", message)
         response_text = message.content[0].text.strip()
 
         if response_text.startswith("```"):
@@ -103,6 +102,8 @@ Use this exact format:
             "parsed": parsed,
             "original_prompt": data.prompt
         }
+    except HTTPException:
+        raise
     except json.JSONDecodeError as e:
         raise HTTPException(status_code=400, detail=f"Failed to parse AI response: {str(e)}")
     except Exception as e:
@@ -119,7 +120,7 @@ async def parse_quote_prompt(data: PromptRequest, request: Request):
     expired users get a 403 instead of burning Anthropic tokens.
     """
     user_id = get_user_id(request)
-    require_ai_access(user_id, "parse-quote")
+    tier = require_ai_access(user_id, "parse-quote")
 
     products = supabase.table("products")\
         .select("*")\
@@ -171,7 +172,8 @@ Use this exact format:
 {{"client_id": "uuid", "client_name": "name", "lines": [{{"description": "text", "quantity": 1, "unit_price_ex_btw": 0.00, "btw_rate": 21}}], "confidence": "high", "notes": ""}}"""
 
     try:
-        message = client.messages.create(
+        message = await create_message(
+            user_id, "parse-quote", trial=(tier == "trial"),
             model=settings.anthropic_model,
             max_tokens=1024,
             messages=[
@@ -179,7 +181,6 @@ Use this exact format:
             ],
             system=system_prompt
         )
-        record_ai_usage(user_id, "parse-quote", message)
         response_text = message.content[0].text.strip()
 
         if response_text.startswith("```"):
@@ -194,6 +195,8 @@ Use this exact format:
             "parsed": parsed,
             "original_prompt": data.prompt
         }
+    except HTTPException:
+        raise
     except json.JSONDecodeError as e:
         raise HTTPException(status_code=400, detail=f"Failed to parse AI response: {str(e)}")
     except Exception as e:

@@ -56,7 +56,7 @@ from app.routers.notifications import create_notification
 from app.services.invoice_paid import mark_paid_and_notify
 from app.services.bank_statement_parser import parse_statement
 from app.services.tenant_db import require_owned_id, update_owned
-from app.services.ai_quota import require_ai_access, record_ai_usage
+from app.services.ai_quota import require_ai_access
 from app.services.uploads import DOCUMENT_MAX_BYTES, read_capped
 
 
@@ -1408,7 +1408,7 @@ async def create_investment_from_transaction(tx_id: str, request: Request):
 
 
 # ─── Manual statement upload (MT940 / CAMT.053 / PDF) ───────────
-async def _parse_pdf_statement(raw: bytes, user_id: str = "") -> Tuple[str, List[dict]]:
+async def _parse_pdf_statement(raw: bytes, user_id: str = "", trial: bool = False) -> Tuple[str, List[dict]]:
     """Extract transactions from a PDF bank statement using Claude vision.
 
     Most NL banks let users download a monthly statement as a PDF
@@ -1419,8 +1419,7 @@ async def _parse_pdf_statement(raw: bytes, user_id: str = "") -> Tuple[str, List
     """
     if not settings.anthropic_api_key:
         raise HTTPException(status_code=500, detail="ai_not_configured")
-    import anthropic
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+    from app.services.ai_client import LONG_TIMEOUT, create_message
 
     b64 = base64.standard_b64encode(raw).decode("utf-8")
     prompt = """Extract every transaction from this bank statement PDF.
@@ -1444,7 +1443,9 @@ Rules:
 - if currency isn't shown, default to EUR
 - return [] if no transactions are found"""
 
-    msg = client.messages.create(
+    msg = await create_message(
+        user_id, "bank-import-pdf", trial=trial,
+        timeout=LONG_TIMEOUT,
         model=settings.anthropic_model,
         max_tokens=16000,
         messages=[{
@@ -1463,7 +1464,6 @@ Rules:
         }],
     )
 
-    record_ai_usage(user_id, "bank-import-pdf", msg)
     raw_text = msg.content[0].text.strip()
     # Strip markdown fencing if Claude returned any despite the prompt.
     if raw_text.startswith("```"):
@@ -1530,9 +1530,9 @@ async def import_bank_statement(request: Request, file: UploadFile = File(...)):
     # PDF magic bytes — try Claude vision before falling through to the
     # local MT940/CAMT detection (those text formats never start with %PDF).
     if raw[:5] == b"%PDF-":
-        require_ai_access(user_id, "bank-import-pdf")
+        tier = require_ai_access(user_id, "bank-import-pdf")
         try:
-            fmt, parsed = await _parse_pdf_statement(raw, user_id)
+            fmt, parsed = await _parse_pdf_statement(raw, user_id, trial=(tier == "trial"))
         except HTTPException:
             raise
         except Exception as e:
