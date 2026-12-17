@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException, Request, UploadFile, File
 from pydantic import BaseModel, field_validator
 from typing import Optional
 from app.database import supabase
+from app.services.user_auth import get_user_id
 from app.services.invoice_font import normalize_invoice_font, is_missing_column_error, INVOICE_FONTS
 from app.services.uploads import LOGO_MAX_BYTES, logo_type, read_capped
 from app.services.logo_cache import forget_user_logos
@@ -66,18 +67,6 @@ class ProfileUpdate(BaseModel):
         if font is None:
             raise ValueError(f"invoice_font must be one of: {', '.join(INVOICE_FONTS)}")
         return font
-
-
-def get_user_id(request: Request) -> str:
-    auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Authorization header missing")
-    try:
-        token = auth_header.replace("Bearer ", "")
-        user = supabase.auth.get_user(token)
-        return user.user.id
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 
 @router.get("/")

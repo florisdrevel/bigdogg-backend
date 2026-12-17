@@ -1,23 +1,12 @@
 from fastapi import APIRouter, HTTPException, Request
 from app.database import supabase
+from app.services.user_auth import get_user_id
 from app.services.tenant_db import require_owned_id, delete_owned
 from datetime import date
 
 router = APIRouter()
 
 HOURS_PER_DAY = 9.0
-
-
-def get_user_id(request: Request) -> str:
-    auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Authorization header missing")
-    try:
-        token = auth_header.replace("Bearer ", "")
-        user = supabase.auth.get_user(token)
-        return user.user.id
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 
 def _build_product_maps(products: list) -> tuple:

@@ -3,6 +3,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from typing import Optional, List
 from app.database import supabase
+from app.services.user_auth import get_user_id
 from app.services.invoice_font import invoice_fonts
 from app.config import settings
 from app.services.tokens import is_expired
@@ -65,18 +66,6 @@ class QuoteUpdate(BaseModel):
     notes: Optional[str] = None
     project_id: Optional[str] = None
     lines: Optional[List[QuoteLine]] = None
-
-
-def get_user_id(request: Request) -> str:
-    auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Authorization header missing")
-    try:
-        token = auth_header.replace("Bearer ", "")
-        user = supabase.auth.get_user(token)
-        return user.user.id
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 
 def generate_quote_number(user_id: str) -> str:

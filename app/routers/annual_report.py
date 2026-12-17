@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Request, Query
 from fastapi.responses import Response
 from app.database import supabase
+from app.services.user_auth import get_user_id
 from app.config import settings
 from app.routers.pdf import TEAL, GOLD, LIGHT_GREY, MID_GREY, TEXT_SECONDARY, _markup
 from app.routers.subscription import require_active_paid
@@ -34,17 +35,6 @@ resend.api_key = settings.resend_api_key
 # Matches the shared Anthropic client timeout, so tips that arrive today
 # still arrive while a hung call no longer holds the download forever.
 TAX_TIPS_TIMEOUT = 60.0
-
-def get_user_id(request: Request) -> str:
-    auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Authorization header missing")
-    try:
-        token = auth_header.replace("Bearer ", "")
-        user = supabase.auth.get_user(token)
-        return user.user.id
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 def get_year_data(user_id: str, year: int):
     year_invoices, year_expenses, rows_by_quarter = year_rows_by_quarter(

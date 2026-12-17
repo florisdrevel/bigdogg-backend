@@ -5,6 +5,7 @@ resend.api_key = settings.resend_api_key
 from pydantic import BaseModel, EmailStr
 from typing import Optional
 from app.database import supabase, new_auth_client
+from app.services import user_auth
 from app.routers.notifications import create_notification, user_language
 from supabase import AuthApiError, AuthRetryableError
 from app.services.rate_limit import SlidingWindowLimiter, client_ip
@@ -454,6 +455,8 @@ async def logout(request: Request):
     # JWT per request and never changes the shared client's session.
     auth_header = request.headers.get("authorization") or request.headers.get("Authorization") or ""
     token = auth_header.replace("Bearer ", "").strip()
+    user_auth.forget_token(auth_header.replace("Bearer ", ""))
+    user_auth.forget_token(token)
     if token:
         try:
             supabase.auth.admin.sign_out(token, "local")
@@ -495,6 +498,7 @@ async def change_password(data: ChangePasswordRequest, request: Request):
 
     try:
         supabase.auth.admin.update_user_by_id(user_id, {"password": data.new_password})
+        user_auth.forget_user(user_id)
         try:
             email = user_email
             if email:
@@ -720,6 +724,7 @@ async def delete_account(data: DeleteAccountRequest, request: Request):
             },
             timeout=10,
         )
+        user_auth.forget_user(user_id)
         if delete_resp.status_code not in (200, 204):
             raise Exception(f"Auth delete failed: {delete_resp.status_code} — {delete_resp.text}")
 

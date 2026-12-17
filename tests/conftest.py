@@ -23,3 +23,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _fresh_token_cache():
+    from app.services import user_auth
+    user_auth.clear()
+    yield
+    user_auth.clear()

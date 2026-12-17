@@ -1,5 +1,6 @@
 """Account deletion, logout revocation, webhook idempotency and the
 atomic retention-offer / referral-bonus claims."""
+import time
 from datetime import datetime, timezone, timedelta
 from types import SimpleNamespace
 
@@ -469,3 +470,12 @@ def test_referral_bonus_claim_rolled_back_when_grant_fails(monkeypatch):
     state = sub.maybe_grant_referral_bonus("u1")
     assert state["newly_granted"] == 0
     assert fake.rows("subscriptions")[0]["bonus_months_applied"] == 0
+
+
+async def test_delete_account_evicts_cached_tokens(deletion):
+    from app.services import user_auth
+    with user_auth._lock:
+        user_auth._cache["k1"] = (time.time() + 60, "u1")
+        user_auth._cache["k2"] = (time.time() + 60, "u2")
+    await _delete()
+    assert [uid for _, uid in user_auth._cache.values()] == ["u2"]

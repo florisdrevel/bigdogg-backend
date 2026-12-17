@@ -1,5 +1,6 @@
 ﻿from fastapi import APIRouter, HTTPException, Request, UploadFile, File
 from app.database import supabase
+from app.services.user_auth import get_user_id
 from app.routers.banking import schedule_reconcile
 from app.routers.expenses import store_receipt_file
 from app.services.depreciation import DEPRECIATION_THRESHOLD, DEFAULT_DEPRECIATION_YEARS
@@ -8,17 +9,6 @@ from app.services.tenant_db import delete_owned, get_owned
 from datetime import date
 
 router = APIRouter()
-
-def get_user_id(request: Request) -> str:
-    auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Authorization header missing")
-    try:
-        token = auth_header.replace("Bearer ", "")
-        user = supabase.auth.get_user(token)
-        return user.user.id
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 def _insert_investment(data: dict) -> dict:
     try:

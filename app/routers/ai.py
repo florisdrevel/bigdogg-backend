@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from app.database import supabase
+from app.services.user_auth import get_user_id
 from app.config import settings
 from app.services.ai_client import create_message
 from app.services.ai_quota import require_ai_access
@@ -11,18 +12,6 @@ router = APIRouter()
 
 class PromptRequest(BaseModel):
     prompt: str
-
-
-def get_user_id(request: Request) -> str:
-    auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Authorization header missing")
-    try:
-        token = auth_header.replace("Bearer ", "")
-        user = supabase.auth.get_user(token)
-        return user.user.id
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 
 @router.post("/parse-invoice")

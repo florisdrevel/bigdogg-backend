@@ -3,6 +3,7 @@ from pydantic import BaseModel
 from typing import Optional
 from datetime import date
 from app.database import supabase
+from app.services.user_auth import get_user_id
 from app.config import settings
 from app.routers.banking import schedule_reconcile
 from app.services.ai_client import create_message
@@ -29,18 +30,6 @@ class ExpenseCreate(BaseModel):
 
 class ExpenseProjectLink(BaseModel):
     project_id: Optional[str] = None
-
-
-def get_user_id(request: Request) -> str:
-    auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Authorization header missing")
-    try:
-        token = auth_header.replace("Bearer ", "")
-        user = supabase.auth.get_user(token)
-        return user.user.id
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 
 async def store_receipt_file(user_id: str, file_stem: str, file: UploadFile) -> str:

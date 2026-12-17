@@ -1,6 +1,7 @@
 from datetime import datetime, timezone, timedelta
 from fastapi import APIRouter, HTTPException, Request
 from app.database import supabase
+from app.services.user_auth import get_user_id
 from app.config import settings
 from app.services.invoice_paid import notify_invoice_paid, transition_to_paid
 from app.services.keyed_lock import keyed_lock
@@ -14,18 +15,6 @@ router = APIRouter()
 stripe.api_key = settings.stripe_secret_key
 
 APP_URL = "https://bigdogg.nl"
-
-
-def get_user_id(request: Request) -> str:
-    auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Authorization header missing")
-    try:
-        token = auth_header.replace("Bearer ", "")
-        user = supabase.auth.get_user(token)
-        return user.user.id
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 
 def get_profile(user_id: str) -> dict:

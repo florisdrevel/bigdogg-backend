@@ -12,20 +12,9 @@ the previous user's pushes).
 from fastapi import APIRouter, HTTPException, Request
 from datetime import datetime, timezone
 from app.database import supabase
+from app.services.user_auth import get_user_id
 
 router = APIRouter()
-
-
-def get_user_id(request: Request) -> str:
-    auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Authorization header missing")
-    try:
-        token = auth_header.replace("Bearer ", "")
-        user = supabase.auth.get_user(token)
-        return user.user.id
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 
 @router.post("/register-fcm-token")

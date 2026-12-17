@@ -26,6 +26,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, PlainTextResponse
 from datetime import datetime, timezone, timedelta, date
 from app.database import supabase
+from app.services.user_auth import get_user_id
 from app.config import settings
 from app.services.receipts import signed_receipt_urls
 from starlette.concurrency import run_in_threadpool
@@ -45,18 +46,6 @@ _invite_limiter = SlidingWindowLimiter(
 
 
 # ─── Auth helpers ────────────────────────────────────────────
-def get_user_id(request: Request) -> str:
-    auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Authorization header missing")
-    try:
-        token = auth_header.replace("Bearer ", "")
-        user = supabase.auth.get_user(token)
-        return user.user.id
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
-
-
 # Accountant portal TTL — short enough that a leaked link expires
 # quickly, long enough to cover a normal accountant work cycle.
 _PORTAL_TTL_DAYS = 7

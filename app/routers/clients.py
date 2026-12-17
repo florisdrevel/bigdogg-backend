@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, EmailStr
 from typing import Optional
 from app.database import supabase
+from app.services.user_auth import get_user_id
 from app.services.tenant_db import require_owned_id
 from app.services.tokens import expiry_in_days, is_expired, CLIENT_INVITE_TTL_DAYS
 
@@ -45,18 +46,6 @@ class ClientOnboarding(BaseModel):
     country: str = "Nederland"
     btw_number: Optional[str] = None
     kvk_number: Optional[str] = None
-
-
-def get_user_id(request: Request) -> str:
-    auth_header = request.headers.get("authorization") or request.headers.get("Authorization")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Authorization header missing")
-    try:
-        token = auth_header.replace("Bearer ", "")
-        user = supabase.auth.get_user(token)
-        return user.user.id
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 
 @router.get("/")
